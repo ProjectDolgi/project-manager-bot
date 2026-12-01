@@ -7,20 +7,20 @@ export const config = {
   // Telegram Bot
   BOT_TOKEN: process.env.BOT_TOKEN || '',
   WEBHOOK_URL: process.env.WEBHOOK_URL || '',
-  
+
   // OpenAI
   OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
   OPENAI_MODEL: process.env.OPENAI_MODEL || 'gpt-4',
-  
+
   // Database
   DATABASE_PATH: process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'bot.db'),
-  
+
   // Bot Settings
   ADMIN_CHAT_ID: process.env.ADMIN_CHAT_ID || '',
   SUMMARY_CHAT_ID: process.env.SUMMARY_CHAT_ID || '',
   DAILY_STANDUP_TIME: process.env.DAILY_STANDUP_TIME || '09:00',
   TIMEZONE: process.env.TIMEZONE || 'Europe/Moscow',
-  
+
   // External Integrations (опционально)
   JIRA_URL: process.env.JIRA_URL || '',
   JIRA_TOKEN: process.env.JIRA_TOKEN || '',
@@ -28,8 +28,24 @@ export const config = {
 
   // Payment Configuration
   PAYMENT_PROVIDER_TOKEN: process.env.PAYMENT_PROVIDER_TOKEN || '',
+
+  // YooKassa (https://yookassa.ru/developers/api)
   YOOKASSA_SHOP_ID: process.env.YOOKASSA_SHOP_ID || '',
   YOOKASSA_SECRET_KEY: process.env.YOOKASSA_SECRET_KEY || '',
+  // Базовый URL API (переопределяется в тестах)
+  YOOKASSA_API_URL: process.env.YOOKASSA_API_URL || 'https://api.yookassa.ru/v3',
+  // Страница, на которую YooKassa вернёт пользователя после оплаты
+  YOOKASSA_RETURN_URL: process.env.YOOKASSA_RETURN_URL || 'https://t.me/',
+  // agent_id нужен для фискальных чеков (самозанятые / агенты)
+  YOOKASSA_AGENT_ID: process.env.YOOKASSA_AGENT_ID || '',
+  // Чеки по 54-ФЗ выключены по умолчанию, т.к. требуют email/телефон покупателя
+  YOOKASSA_SEND_RECEIPT: process.env.YOOKASSA_SEND_RECEIPT === 'true',
+  YOOKASSA_RECEIPT_EMAIL: process.env.YOOKASSA_RECEIPT_EMAIL || '',
+  YOOKASSA_RECEIPT_PHONE: process.env.YOOKASSA_RECEIPT_PHONE || '',
+  // Ставка НДС: 1 = без НДС
+  YOOKASSA_VAT_CODE: parseInt(process.env.YOOKASSA_VAT_CODE || '1', 10),
+  // Код системы налогообложения (1 = общая, 2 = УСН доход, ...)
+  YOOKASSA_TAX_SYSTEM_CODE: parseInt(process.env.YOOKASSA_TAX_SYSTEM_CODE || '2', 10),
 
   // Subscription Settings
   TRIAL_DAYS: parseInt(process.env.TRIAL_DAYS || '1', 10),
@@ -39,4 +55,4 @@ export const config = {
   // App Settings
   NODE_ENV: process.env.NODE_ENV || 'development',
   PORT: parseInt(process.env.PORT || '3000', 10)
-}; 
+};

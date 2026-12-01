@@ -63,13 +63,57 @@ export function setupSubscriptionCommands(bot: Telegraf<BotContext>, services: S
   bot.action('subscribe_monthly', async (ctx) => {
     await ctx.answerCbQuery();
     const plans = paymentService.getPlans();
-    await paymentService.sendInvoice(bot, ctx as any, plans[0]);
+
+    if (paymentService.isYooKassaEnabled()) {
+      await paymentService.startSubscriptionPayment(ctx as any, plans[0]);
+    } else {
+      await paymentService.sendInvoice(bot, ctx as any, plans[0]);
+    }
   });
 
   bot.action('subscribe_yearly', async (ctx) => {
     await ctx.answerCbQuery();
     const plans = paymentService.getPlans();
-    await paymentService.sendInvoice(bot, ctx as any, plans[1]);
+
+    if (paymentService.isYooKassaEnabled()) {
+      await paymentService.startSubscriptionPayment(ctx as any, plans[1]);
+    } else {
+      await paymentService.sendInvoice(bot, ctx as any, plans[1]);
+    }
+  });
+
+  // Проверка статуса платежа YooKassa по кнопке
+  bot.action(/^check_payment:(.+)$/, async (ctx) => {
+    try {
+      const paymentId = ctx.match[1];
+      await ctx.answerCbQuery('Проверяем статус оплаты…');
+
+      const result = await paymentService.checkPaymentAndActivate(paymentId);
+
+      if (!result.found) {
+        await ctx.reply('❌ Платёж не найден. Создайте новый счёт командой /subscribe.');
+        return;
+      }
+
+      if (result.activated) {
+        await ctx.reply(
+          result.alreadyProcessed
+            ? '✅ Этот платёж уже учтён, подписка активна.'
+            : '✅ Оплата прошла успешно! Подписка активирована.\n\nПроверить статус: /subscription'
+        );
+        return;
+      }
+
+      if (result.status === 'canceled') {
+        await ctx.reply('❌ Платёж отменён. Вы можете создать новый счёт командой /subscribe.');
+        return;
+      }
+
+      await ctx.reply(`⏳ ${result.message}`);
+    } catch (error) {
+      logger.error('Ошибка при проверке оплаты:', error);
+      await ctx.reply('❌ Не удалось проверить оплату. Попробуйте позже.');
+    }
   });
 
   // Обработка предоплаты

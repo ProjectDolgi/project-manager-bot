@@ -1,8 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SubscriptionService = void 0;
-const logger_1 = require("../utils/logger");
 const config_1 = require("../config/config");
+const logger_1 = require("../utils/logger");
 class SubscriptionService {
     constructor(dbService) {
         this.dbService = dbService;
@@ -69,7 +69,7 @@ class SubscriptionService {
     async extendSubscription(userId, plan) {
         try {
             const days = plan === 'yearly' ? 365 : 30;
-            return await this.dbService.extendSubscription(userId, days);
+            return await this.dbService.extendSubscription(userId, days, plan);
         }
         catch (error) {
             logger_1.logger.error('Ошибка при продлении подписки:', error);
@@ -123,3 +123,4 @@ ${autoRenewText}
     }
 }
 exports.SubscriptionService = SubscriptionService;
+//# sourceMappingURL=subscription.service.js.map

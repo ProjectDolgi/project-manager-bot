@@ -43,6 +43,12 @@ function setupMiddleware(bot, dbService, subscriptionService) {
                     if (text.startsWith('/')) {
                         const command = text.split(' ')[0].toLowerCase();
                         if (!ALLOWED_COMMANDS.includes(command)) {
+                            // ИСПРАВЛЕНИЕ: Проверить что user.id существует и имеет правильный тип
+                            if (!user.id || typeof user.id !== 'number') {
+                                logger_1.logger.error(`Ошибка: некорректный user.id для пользователя ${ctx.from.id}: ${user.id}`);
+                                await ctx.reply('❌ Ошибка при проверке подписки. Попробуйте позже или выполните /start');
+                                return;
+                            }
                             const hasActive = await subscriptionService.hasActiveSubscription(user.id);
                             if (!hasActive) {
                                 await ctx.reply('❌ Доступ заблокирован.\n\nДля использования бота оформите подписку: /subscribe\n\n🎁 Пробный период 1 сутки предоставляется автоматически при регистрации.');
@@ -59,6 +65,7 @@ function setupMiddleware(bot, dbService, subscriptionService) {
             }
             catch (error) {
                 logger_1.logger.error('Ошибка при получении пользователя:', error);
+                // Не блокируем пользователя, позволяем продолжить
             }
         }
         await next();
@@ -66,7 +73,12 @@ function setupMiddleware(bot, dbService, subscriptionService) {
     // Middleware для обработки ошибок
     bot.catch((err, ctx) => {
         logger_1.logger.error('Ошибка в боте:', err);
-        ctx.reply('Произошла ошибка. Попробуйте позже.');
+        try {
+            ctx.reply('Произошла ошибка. Попробуйте позже.');
+        }
+        catch (replyError) {
+            logger_1.logger.error('Не удалось отправить сообщение об ошибке:', replyError);
+        }
     });
 }
 // Функции для работы с состояниями пользователей

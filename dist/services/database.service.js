@@ -157,6 +157,26 @@ class DatabaseService {
           updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
       `);
+            await this.db.exec(`
+        CREATE TABLE IF NOT EXISTS payments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          payment_id TEXT UNIQUE,
+          idempotence_key TEXT UNIQUE NOT NULL,
+          user_id INTEGER REFERENCES users(id) NOT NULL,
+          plan TEXT NOT NULL,
+          amount INTEGER NOT NULL,
+          status TEXT DEFAULT 'pending',
+          confirmation_url TEXT,
+          payment_method_id TEXT,
+          processed INTEGER DEFAULT 0,
+          processing_started_at DATETIME,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+            await this.db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status, processed);
+      `);
             // МИГРАЦИИ ДЛЯ ОБНОВЛЕНИЯ СУЩЕСТВУЮЩИХ ТАБЛИЦ
             await this.runMigrations();
             logger_1.logger.info('Таблицы SQLite базы данных инициализированы');
@@ -309,16 +329,17 @@ class DatabaseService {
         const subscription = await this.db.get('SELECT * FROM subscriptions WHERE user_id = ?', [userId]);
         return subscription;
     }
-    async extendSubscription(userId, days) {
+    async extendSubscription(userId, days, plan) {
         if (!this.db)
             throw new Error('База данных не подключена');
         await this.db.run(`
       UPDATE subscriptions
       SET end_date = datetime(end_date, '+${days} days'),
           status = 'active',
+          plan = COALESCE(?, plan),
           updated_at = datetime('now')
       WHERE user_id = ?
-    `, [userId]);
+    `, [plan || null, userId]);
         const subscription = await this.db.get('SELECT * FROM subscriptions WHERE user_id = ?', [userId]);
         return subscription;
     }
@@ -374,6 +395,90 @@ class DatabaseService {
         AND s.end_date <= datetime('now')
     `);
         return subscriptions;
+    }
+    // МЕТОДЫ ДЛЯ РАБОТЫ С ПЛАТЕЖАМИ (YooKassa)
+    async createPaymentRecord(data) {
+        if (!this.db)
+            throw new Error('База данных не подключена');
+        await this.db.run(`INSERT INTO payments
+        (payment_id, idempotence_key, user_id, plan, amount, status, confirmation_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`, [
+            data.paymentId,
+            data.idempotenceKey,
+            data.userId,
+            data.plan,
+            data.amount,
+            data.status || 'pending',
+            data.confirmationUrl || null
+        ]);
+        const record = await this.db.get('SELECT * FROM payments WHERE payment_id = ?', [data.paymentId]);
+        return record;
+    }
+    async getPaymentByPaymentId(paymentId) {
+        if (!this.db)
+            throw new Error('База данных не подключена');
+        const record = await this.db.get(`SELECT p.*, u.telegram_id, u.name
+       FROM payments p
+       JOIN users u ON p.user_id = u.id
+       WHERE p.payment_id = ?`, [paymentId]);
+        return record || null;
+    }
+    async updatePaymentStatus(paymentId, status, paymentMethodId) {
+        if (!this.db)
+            throw new Error('База данных не подключена');
+        await this.db.run(`UPDATE payments
+       SET status = ?,
+           payment_method_id = COALESCE(?, payment_method_id),
+           updated_at = datetime('now')
+       WHERE payment_id = ?`, [status, paymentMethodId || null, paymentId]);
+    }
+    /**
+     * Атомарно "забирает" платёж в обработку, чтобы cron и кнопка "Проверить оплату"
+     * не активировали подписку дважды. Возвращает true, если платёж был захвачен.
+     */
+    async claimPaymentForProcessing(paymentId, leaseMinutes = 5) {
+        if (!this.db)
+            throw new Error('База данных не подключена');
+        const result = await this.db.run(`UPDATE payments
+       SET processing_started_at = datetime('now'),
+           updated_at = datetime('now')
+       WHERE payment_id = ?
+         AND processed = 0
+         AND (processing_started_at IS NULL
+              OR processing_started_at <= datetime('now', '-${leaseMinutes} minutes'))`, [paymentId]);
+        return (result.changes || 0) > 0;
+    }
+    async releasePaymentProcessing(paymentId) {
+        if (!this.db)
+            throw new Error('База данных не подключена');
+        await this.db.run(`UPDATE payments
+       SET processing_started_at = NULL, updated_at = datetime('now')
+       WHERE payment_id = ?`, [paymentId]);
+    }
+    async markPaymentProcessed(paymentId, paymentMethodId) {
+        if (!this.db)
+            throw new Error('База данных не подключена');
+        await this.db.run(`UPDATE payments
+       SET processed = 1,
+           status = 'succeeded',
+           processing_started_at = NULL,
+           payment_method_id = COALESCE(?, payment_method_id),
+           updated_at = datetime('now')
+       WHERE payment_id = ?`, [paymentMethodId || null, paymentId]);
+    }
+    async getPendingPayments(limit = 50) {
+        if (!this.db)
+            throw new Error('База данных не подключена');
+        const records = await this.db.all(`SELECT p.*, u.telegram_id, u.name
+       FROM payments p
+       JOIN users u ON p.user_id = u.id
+       WHERE p.processed = 0
+         AND p.status IN ('pending', 'waiting_for_capture', 'succeeded')
+         AND (p.processing_started_at IS NULL
+              OR p.processing_started_at <= datetime('now', '-5 minutes'))
+       ORDER BY p.created_at ASC
+       LIMIT ?`, [limit]);
+        return records;
     }
     async close() {
         if (this.db) {

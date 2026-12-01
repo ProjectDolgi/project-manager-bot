@@ -19,3 +19,4 @@ export declare class SubscriptionService {
         daysLeft: number;
     }): string;
 }
+//# sourceMappingURL=subscription.service.d.ts.map

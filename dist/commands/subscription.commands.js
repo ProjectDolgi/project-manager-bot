@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.setupSubscriptionCommands = void 0;
+exports.setupSubscriptionCommands = setupSubscriptionCommands;
 const telegraf_1 = require("telegraf");
 const logger_1 = require("../utils/logger");
 function setupSubscriptionCommands(bot, services) {
@@ -53,12 +53,49 @@ function setupSubscriptionCommands(bot, services) {
     bot.action('subscribe_monthly', async (ctx) => {
         await ctx.answerCbQuery();
         const plans = paymentService.getPlans();
-        await paymentService.sendInvoice(bot, ctx, plans[0]);
+        if (paymentService.isYooKassaEnabled()) {
+            await paymentService.startSubscriptionPayment(ctx, plans[0]);
+        }
+        else {
+            await paymentService.sendInvoice(bot, ctx, plans[0]);
+        }
     });
     bot.action('subscribe_yearly', async (ctx) => {
         await ctx.answerCbQuery();
         const plans = paymentService.getPlans();
-        await paymentService.sendInvoice(bot, ctx, plans[1]);
+        if (paymentService.isYooKassaEnabled()) {
+            await paymentService.startSubscriptionPayment(ctx, plans[1]);
+        }
+        else {
+            await paymentService.sendInvoice(bot, ctx, plans[1]);
+        }
+    });
+    // Проверка статуса платежа YooKassa по кнопке
+    bot.action(/^check_payment:(.+)$/, async (ctx) => {
+        try {
+            const paymentId = ctx.match[1];
+            await ctx.answerCbQuery('Проверяем статус оплаты…');
+            const result = await paymentService.checkPaymentAndActivate(paymentId);
+            if (!result.found) {
+                await ctx.reply('❌ Платёж не найден. Создайте новый счёт командой /subscribe.');
+                return;
+            }
+            if (result.activated) {
+                await ctx.reply(result.alreadyProcessed
+                    ? '✅ Этот платёж уже учтён, подписка активна.'
+                    : '✅ Оплата прошла успешно! Подписка активирована.\n\nПроверить статус: /subscription');
+                return;
+            }
+            if (result.status === 'canceled') {
+                await ctx.reply('❌ Платёж отменён. Вы можете создать новый счёт командой /subscribe.');
+                return;
+            }
+            await ctx.reply(`⏳ ${result.message}`);
+        }
+        catch (error) {
+            logger_1.logger.error('Ошибка при проверке оплаты:', error);
+            await ctx.reply('❌ Не удалось проверить оплату. Попробуйте позже.');
+        }
     });
     // Обработка предоплаты
     bot.on('pre_checkout_query', async (ctx) => {
@@ -79,4 +116,4 @@ function setupSubscriptionCommands(bot, services) {
         }
     });
 }
-exports.setupSubscriptionCommands = setupSubscriptionCommands;
+//# sourceMappingURL=subscription.commands.js.map

@@ -80,7 +80,7 @@ export class SubscriptionService {
   async extendSubscription(userId: number, plan: 'monthly' | 'yearly'): Promise<Subscription> {
     try {
       const days = plan === 'yearly' ? 365 : 30;
-      return await this.dbService.extendSubscription(userId, days);
+      return await this.dbService.extendSubscription(userId, days, plan);
     } catch (error) {
       logger.error('Ошибка при продлении подписки:', error);
       throw error;

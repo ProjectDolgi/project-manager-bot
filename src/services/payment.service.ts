@@ -1,7 +1,8 @@
-import { Telegraf } from 'telegraf';
+import { Telegraf, Markup } from 'telegraf';
+import { randomUUID } from 'crypto';
 import { config } from '../config/config';
 import { logger } from '../utils/logger';
-import { DatabaseService } from './database.service';
+import { DatabaseService, PaymentRecord } from './database.service';
 import { SubscriptionService } from './subscription.service';
 import { BotContext } from '../index';
 
@@ -16,15 +17,34 @@ export interface PaymentPlan {
 export interface YooKassaPayment {
   id: string;
   status: 'pending' | 'waiting_for_capture' | 'succeeded' | 'canceled';
+  paid?: boolean;
   confirmation?: {
+    type?: string;
     confirmation_url?: string;
   };
   payment_method?: {
     id: string;
     saved: boolean;
     type: string;
+    title?: string;
   };
+  amount?: {
+    value: string;
+    currency: string;
+  };
+  created_at?: string;
+  description?: string;
 }
+
+export interface PaymentCheckResult {
+  found: boolean;
+  activated: boolean;
+  alreadyProcessed: boolean;
+  status: YooKassaPayment['status'] | 'unknown';
+  message: string;
+}
+
+const YOOKASSA_API = config.YOOKASSA_API_URL;
 
 export class PaymentService {
   private yookassaEnabled: boolean;
@@ -34,6 +54,10 @@ export class PaymentService {
     private subscriptionService: SubscriptionService
   ) {
     this.yookassaEnabled = Boolean(config.YOOKASSA_SHOP_ID && config.YOOKASSA_SECRET_KEY);
+  }
+
+  isYooKassaEnabled(): boolean {
+    return this.yookassaEnabled;
   }
 
   getPlans(): PaymentPlan[] {
@@ -55,6 +79,484 @@ export class PaymentService {
     ];
   }
 
+  // ============================================================
+  // YooKassa: низкоуровневый HTTP-клиент
+  // ============================================================
+
+  private getAuthHeader(): string {
+    const auth = Buffer.from(
+      `${config.YOOKASSA_SHOP_ID}:${config.YOOKASSA_SECRET_KEY}`
+    ).toString('base64');
+    return `Basic ${auth}`;
+  }
+
+  private buildReceipt(amountRub: number, description: string): Record<string, unknown> | undefined {
+    if (!config.YOOKASSA_SEND_RECEIPT) return undefined;
+
+    if (!config.YOOKASSA_RECEIPT_EMAIL && !config.YOOKASSA_RECEIPT_PHONE) {
+      logger.warn(
+        'YOOKASSA_SEND_RECEIPT=true, но не задан YOOKASSA_RECEIPT_EMAIL/PHONE — чек не будет отправлен'
+      );
+      return undefined;
+    }
+
+    const item: Record<string, unknown> = {
+      description: description.slice(0, 128),
+      quantity: '1.00',
+      amount: { value: amountRub.toFixed(2), currency: 'RUB' },
+      vat_code: config.YOOKASSA_VAT_CODE,
+      payment_subject: 'service',
+      payment_mode: 'full_payment'
+    };
+    if (config.YOOKASSA_AGENT_ID) {
+      item.agent_id = config.YOOKASSA_AGENT_ID;
+    }
+
+    const customer: Record<string, string> = {};
+    if (config.YOOKASSA_RECEIPT_EMAIL) customer.email = config.YOOKASSA_RECEIPT_EMAIL;
+    if (config.YOOKASSA_RECEIPT_PHONE) customer.phone = config.YOOKASSA_RECEIPT_PHONE;
+
+    const receipt: Record<string, unknown> = {
+      customer,
+      items: [item]
+    };
+    if (config.YOOKASSA_AGENT_ID) {
+      receipt.tax_system_code = config.YOOKASSA_TAX_SYSTEM_CODE;
+    }
+    return receipt;
+  }
+
+  private async yookassaRequest<T>(
+    path: string,
+    method: 'GET' | 'POST',
+    body?: Record<string, unknown>,
+    idempotenceKey?: string
+  ): Promise<T | null> {
+    try {
+      const headers: Record<string, string> = {
+        Authorization: this.getAuthHeader(),
+        'Content-Type': 'application/json'
+      };
+      if (idempotenceKey) {
+        headers['Idempotence-Key'] = idempotenceKey;
+      }
+
+      const response = await fetch(`${YOOKASSA_API}${path}`, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined
+      });
+
+      const text = await response.text();
+      if (!response.ok) {
+        logger.error(`YooKassa ${method} ${path} -> ${response.status}: ${text}`);
+        return null;
+      }
+
+      return text ? (JSON.parse(text) as T) : null;
+    } catch (error) {
+      logger.error(`Ошибка запроса к YooKassa ${method} ${path}:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Создаёт платёж в YooKassa.
+   * @param amountKopecks сумма в копейках
+   * @param options.paymentMethodId — id сохранённого способа оплаты (автопродление)
+   * @param options.idempotenceKey — ключ идемпотентности (по умолчанию генерируется)
+   * @param options.savePaymentMethod — сохранять ли способ оплаты для автопродления
+   */
+  async createYooKassaPayment(
+    amountKopecks: number,
+    description: string,
+    userId: number,
+    plan: 'monthly' | 'yearly',
+    options: {
+      paymentMethodId?: string;
+      idempotenceKey?: string;
+      savePaymentMethod?: boolean;
+    } = {}
+  ): Promise<YooKassaPayment | null> {
+    if (!this.yookassaEnabled) {
+      logger.warn('YooKassa не настроена');
+      return null;
+    }
+
+    if (typeof userId !== 'number' || userId <= 0) {
+      logger.error(`Некорректный userId для YooKassa: ${userId}`);
+      return null;
+    }
+
+    const amountRub = amountKopecks / 100;
+    const idempotenceKey =
+      options.idempotenceKey || `sub_${userId}_${plan}_${Date.now()}_${randomUUID().slice(0, 8)}`;
+
+    const body: Record<string, unknown> = {
+      amount: {
+        value: amountRub.toFixed(2),
+        currency: 'RUB'
+      },
+      capture: true,
+      description: description.slice(0, 128),
+      metadata: {
+        user_id: String(userId),
+        plan
+      }
+    };
+
+    const receipt = this.buildReceipt(amountRub, description);
+    if (receipt) {
+      body.receipt = receipt;
+    }
+
+    if (options.paymentMethodId) {
+      body.payment_method_id = options.paymentMethodId;
+      body.save_payment_method = false;
+    } else {
+      body.save_payment_method = options.savePaymentMethod !== false;
+      body.confirmation = {
+        type: 'redirect',
+        return_url: config.YOOKASSA_RETURN_URL
+      };
+    }
+
+    return this.yookassaRequest<YooKassaPayment>('/payments', 'POST', body, idempotenceKey);
+  }
+
+  async checkPaymentStatus(paymentId: string): Promise<YooKassaPayment | null> {
+    if (!this.yookassaEnabled) return null;
+    return this.yookassaRequest<YooKassaPayment>(`/payments/${paymentId}`, 'GET');
+  }
+
+  // ============================================================
+  // Оплата подписки пользователем (redirect на YooKassa)
+  // ============================================================
+
+  async startSubscriptionPayment(ctx: BotContext, plan: PaymentPlan): Promise<void> {
+    try {
+      // Без YooKassa оплата недоступна (в командах остаётся legacy-путь Telegram Payments)
+      if (!this.yookassaEnabled) {
+        await ctx.reply('❌ Онлайн-оплата временно недоступна. Обратитесь к администратору.');
+        return;
+      }
+
+      const telegramId = ctx.from?.id;
+      if (!telegramId) {
+        await ctx.reply('❌ Не удалось определить пользователя.');
+        return;
+      }
+
+      const dbUser = await this.dbService.getUserByTelegramId(telegramId.toString());
+      if (!dbUser) {
+        await ctx.reply('❌ Сначала зарегистрируйтесь командой /start');
+        return;
+      }
+
+      const idempotenceKey = `sub_${dbUser.id}_${plan.id}_${Date.now()}_${randomUUID().slice(0, 8)}`;
+      const payment = await this.createYooKassaPayment(
+        plan.price,
+        `${plan.title} — Project Manager Bot`,
+        dbUser.id,
+        plan.id,
+        { idempotenceKey }
+      );
+
+      if (!payment || !payment.confirmation?.confirmation_url) {
+        logger.error(`Не удалось создать платёж YooKassa для user_id=${dbUser.id}, план=${plan.id}`);
+        await ctx.reply(
+          '❌ Не удалось создать счёт на оплату. Попробуйте ещё раз или обратитесь в поддержку.'
+        );
+        return;
+      }
+
+      await this.dbService.createPaymentRecord({
+        paymentId: payment.id,
+        idempotenceKey,
+        userId: dbUser.id,
+        plan: plan.id,
+        amount: plan.price,
+        status: payment.status,
+        confirmationUrl: payment.confirmation.confirmation_url
+      });
+
+      const confirmationUrl = payment.confirmation.confirmation_url;
+
+      await ctx.reply(
+        `💳 ${plan.title}\n\n` +
+          `Сумма: ${plan.label}\n` +
+          `Описание: ${plan.description}\n\n` +
+          `Нажмите «Перейти к оплате», чтобы открыть защищённую страницу YooKassa.\n` +
+          `После оплаты вернитесь сюда и нажмите «Проверить оплату».\n\n` +
+          `🆔 Платёж: ${payment.id}`,
+        Markup.inlineKeyboard([
+          [Markup.button.url('💳 Перейти к оплате', confirmationUrl)],
+          [Markup.button.callback('✅ Проверить оплату', `check_payment:${payment.id}`)]
+        ])
+      );
+
+      logger.info(
+        `Создан платёж YooKassa ${payment.id} (${plan.id}, ${plan.label}) для user_id=${dbUser.id}`
+      );
+    } catch (error) {
+      logger.error('Ошибка при создании платежа подписки:', error);
+      await ctx.reply('❌ Не удалось создать счёт на оплату. Попробуйте позже.');
+    }
+  }
+
+  /**
+   * Проверяет статус платежа и (если он успешен) активирует подписку ровно один раз.
+   */
+  async checkPaymentAndActivate(paymentId: string): Promise<PaymentCheckResult> {
+    const record = await this.dbService.getPaymentByPaymentId(paymentId);
+    if (!record) {
+      return {
+        found: false,
+        activated: false,
+        alreadyProcessed: false,
+        status: 'unknown',
+        message: 'Платёж не найден.'
+      };
+    }
+
+    if (record.processed === 1) {
+      return {
+        found: true,
+        activated: true,
+        alreadyProcessed: true,
+        status: 'succeeded',
+        message: 'Оплата уже учтена, подписка активна.'
+      };
+    }
+
+    const payment = await this.checkPaymentStatus(paymentId);
+    if (!payment) {
+      return {
+        found: true,
+        activated: false,
+        alreadyProcessed: false,
+        status: 'unknown',
+        message: 'Не удалось получить статус платежа. Попробуйте позже.'
+      };
+    }
+
+    await this.dbService.updatePaymentStatus(
+      paymentId,
+      payment.status,
+      payment.payment_method?.id
+    );
+
+    if (payment.status !== 'succeeded') {
+      return {
+        found: true,
+        activated: false,
+        alreadyProcessed: false,
+        status: payment.status,
+        message:
+          payment.status === 'canceled'
+            ? 'Платёж отменён.'
+            : 'Оплата ещё не поступила. Если вы только что оплатили, подождите немного и проверьте снова.'
+      };
+    }
+
+    const claimed = await this.dbService.claimPaymentForProcessing(paymentId);
+    if (!claimed) {
+      return {
+        found: true,
+        activated: false,
+        alreadyProcessed: false,
+        status: 'succeeded',
+        message: 'Платёж обрабатывается, подождите несколько секунд.'
+      };
+    }
+
+    try {
+      await this.applyPaidSubscription(record, payment.payment_method?.id);
+      await this.dbService.markPaymentProcessed(paymentId, payment.payment_method?.id);
+
+      return {
+        found: true,
+        activated: true,
+        alreadyProcessed: false,
+        status: 'succeeded',
+        message: 'Оплата прошла успешно, подписка активирована!'
+      };
+    } catch (error) {
+      // Освобождаем платёж, чтобы cron/повторная проверка попробовали снова
+      await this.dbService.releasePaymentProcessing(paymentId);
+      logger.error(`Ошибка активации подписки по платежу ${paymentId}:`, error);
+      return {
+        found: true,
+        activated: false,
+        alreadyProcessed: false,
+        status: 'succeeded',
+        message: 'Оплата прошла, но не удалось активировать подписку. Мы повторим попытку автоматически.'
+      };
+    }
+  }
+
+  private async applyPaidSubscription(record: PaymentRecord, paymentMethodId?: string): Promise<void> {
+    const info = await this.subscriptionService.getSubscriptionInfo(record.user_id);
+
+    const isPaidActive =
+      info.active &&
+      info.subscription !== null &&
+      info.subscription.status === 'active' &&
+      (info.subscription.plan === 'monthly' || info.subscription.plan === 'yearly');
+
+    if (isPaidActive) {
+      await this.subscriptionService.extendSubscription(record.user_id, record.plan);
+      if (paymentMethodId) {
+        await this.dbService.updatePaymentMethod(record.user_id, paymentMethodId);
+      }
+      logger.info(
+        `Подписка user_id=${record.user_id} продлена на ${record.plan} по платежу ${record.payment_id}`
+      );
+    } else {
+      await this.subscriptionService.activateSubscription(record.user_id, record.plan, paymentMethodId);
+      logger.info(
+        `Подписка user_id=${record.user_id} активирована (${record.plan}) по платежу ${record.payment_id}`
+      );
+    }
+  }
+
+  /**
+   * Вызывается cron'ом раз в минуту: проверяет все незавершённые платежи
+   * и активирует подписки, даже если пользователь закрыл страницу оплаты.
+   */
+  async processPendingPayments(bot: Telegraf<BotContext>): Promise<void> {
+    if (!this.yookassaEnabled) return;
+
+    try {
+      const pending = await this.dbService.getPendingPayments(50);
+      if (pending.length === 0) return;
+
+      logger.info(`Проверка незавершённых платежей: ${pending.length}`);
+
+      for (const record of pending) {
+        try {
+          const result = await this.checkPaymentAndActivate(record.payment_id);
+
+          if (result.activated && !result.alreadyProcessed && record.telegram_id) {
+            const planText = record.plan === 'yearly' ? 'годовая' : 'месячная';
+            await bot.telegram.sendMessage(
+              parseInt(record.telegram_id, 10),
+              `✅ Оплата получена!\n\nВаша ${planText} подписка активирована.\nСпасибо за поддержку!`
+            );
+          }
+
+          if (result.status === 'canceled') {
+            logger.info(`Платёж ${record.payment_id} отменён, пропускаем`);
+          }
+        } catch (error) {
+          logger.error(`Ошибка обработки платежа ${record.payment_id}:`, error);
+        }
+      }
+    } catch (error) {
+      logger.error('Ошибка при обработке незавершённых платежей:', error);
+    }
+  }
+
+  // ============================================================
+  // Автопродление
+  // ============================================================
+
+  async processAutoRenewal(bot: Telegraf<BotContext>): Promise<void> {
+    if (!this.yookassaEnabled) {
+      logger.info('YooKassa не настроена, автопродление невозможно');
+      return;
+    }
+
+    try {
+      const expiring = await this.dbService.getExpiringSubscriptions(24);
+
+      for (const subscription of expiring as any[]) {
+        const userId = subscription.user_id; // Database ID
+        const telegramId = subscription.telegram_id; // Telegram ID для отправки
+
+        if (!subscription.payment_method_id) {
+          await bot.telegram.sendMessage(
+            parseInt(telegramId, 10),
+            '⏰ Ваша подписка скоро закончится. Пожалуйста, продлите её командой /subscribe'
+          );
+          continue;
+        }
+
+        const plan = subscription.plan as 'monthly' | 'yearly';
+        if (plan !== 'monthly' && plan !== 'yearly') {
+          continue;
+        }
+
+        const price = plan === 'yearly' ? config.YEARLY_PRICE * 100 : config.MONTHLY_PRICE * 100;
+        const description = `Автопродление ${plan === 'yearly' ? 'годовой' : 'месячной'} подписки`;
+        const idempotenceKey = `renew_${userId}_${Date.now()}_${randomUUID().slice(0, 8)}`;
+
+        const payment = await this.createYooKassaPayment(price, description, userId, plan, {
+          paymentMethodId: subscription.payment_method_id,
+          idempotenceKey
+        });
+
+        if (!payment) {
+          await bot.telegram.sendMessage(
+            parseInt(telegramId, 10),
+            '❌ Не удалось выполнить автопродление подписки. Пожалуйста, продлите вручную: /subscribe'
+          );
+          continue;
+        }
+
+        await this.dbService.createPaymentRecord({
+          paymentId: payment.id,
+          idempotenceKey,
+          userId,
+          plan,
+          amount: price,
+          status: payment.status,
+          confirmationUrl: payment.confirmation?.confirmation_url
+        });
+
+        // Даём YooKassa время обработать автоплатёж, затем проверяем
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        const result = await this.checkPaymentAndActivate(payment.id);
+
+        if (result.activated) {
+          await bot.telegram.sendMessage(
+            parseInt(telegramId, 10),
+            `✅ Подписка успешно продлена (${plan === 'yearly' ? 'годовая' : 'месячная'}).`
+          );
+        } else {
+          await bot.telegram.sendMessage(
+            parseInt(telegramId, 10),
+            '❌ Автопродление не удалось. Пожалуйста, оплатите вручную: /subscribe'
+          );
+        }
+      }
+    } catch (error) {
+      logger.error('Ошибка при автопродлении подписок:', error);
+    }
+  }
+
+  async processExpiredSubscriptions(bot: Telegraf<BotContext>): Promise<void> {
+    try {
+      const expired = await this.dbService.getExpiredSubscriptions();
+
+      for (const subscription of expired as any[]) {
+        const telegramId = subscription.telegram_id;
+
+        await this.subscriptionService.expireSubscription(subscription.user_id);
+        await bot.telegram.sendMessage(
+          parseInt(telegramId, 10),
+          '❌ Ваша подписка истекла. Все команды заблокированы. Чтобы продолжить, оформите подписку: /subscribe'
+        );
+      }
+    } catch (error) {
+      logger.error('Ошибка при обработке истёкших подписок:', error);
+    }
+  }
+
+  // ============================================================
+  // Легаси: Telegram Payments (PAYMENT_PROVIDER_TOKEN)
+  // ============================================================
+
   async sendInvoice(bot: Telegraf<BotContext>, ctx: BotContext, plan: PaymentPlan): Promise<void> {
     try {
       if (!config.PAYMENT_PROVIDER_TOKEN) {
@@ -68,7 +570,6 @@ export class PaymentService {
         return;
       }
 
-      // ИСПРАВЛЕНИЕ: Убедиться что userId это валидное число
       if (typeof userId !== 'number' || userId <= 0) {
         logger.warn(`Некорректный userId: ${userId}`);
         await ctx.reply('❌ Ошибка: недопустимый ID пользователя.');
@@ -121,7 +622,6 @@ export class PaymentService {
 
       logger.info(`Успешная оплата от пользователя ${userId}, тариф ${plan}`);
 
-      // ИСПРАВЛЕНИЕ: Получить database user.id для работы с БД
       const user = await this.dbService.getUserByTelegramId(userId.toString());
       if (!user) {
         logger.error(`Пользователь с telegram_id ${userId} не найден в БД`);
@@ -131,7 +631,6 @@ export class PaymentService {
         return;
       }
 
-      // Активируем или продлеваем подписку, используя database user.id
       const subscription = await this.dbService.getSubscriptionByUserId(user.id);
 
       if (subscription && subscription.status === 'active') {
@@ -148,182 +647,6 @@ export class PaymentService {
       await ctx.reply(
         '❌ Оплата прошла, но возникла ошибка при активации подписки. Обратитесь в поддержку.'
       );
-    }
-  }
-
-  async createYooKassaPayment(
-    amount: number,
-    description: string,
-    userId: number,
-    plan: 'monthly' | 'yearly',
-    paymentMethodId?: string
-  ): Promise<YooKassaPayment | null> {
-    if (!this.yookassaEnabled) {
-      logger.warn('YooKassa не настроена');
-      return null;
-    }
-
-    try {
-      // ИСПРАВЛЕНИЕ: Проверить что userId это число
-      if (typeof userId !== 'number' || userId <= 0) {
-        logger.error(`Некорректный userId для YooKassa: ${userId}`);
-        return null;
-      }
-
-      const idempotenceKey = `renew_${userId}_${Date.now()}`;
-      const body: any = {
-        amount: {
-          value: (amount / 100).toFixed(2),
-          currency: 'RUB'
-        },
-        capture: true,
-        description: description,
-        metadata: {
-          user_id: userId,
-          plan: plan
-        }
-      };
-
-      if (paymentMethodId) {
-        body.payment_method_id = paymentMethodId;
-        body.save_payment_method = false;
-      } else {
-        body.save_payment_method = true;
-        body.confirmation = {
-          type: 'redirect',
-          return_url: 'https://t.me/' // Заглушка
-        };
-      }
-
-      const auth = Buffer.from(`${config.YOOKASSA_SHOP_ID}:${config.YOOKASSA_SECRET_KEY}`).toString('base64');
-
-      const response = await fetch('https://api.yookassa.ru/v3/payments', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Basic ${auth}`,
-          'Idempotence-Key': idempotenceKey,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(body)
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        logger.error('Ошибка YooKassa:', errorText);
-        return null;
-      }
-
-      return await response.json() as YooKassaPayment;
-    } catch (error) {
-      logger.error('Ошибка при создании платежа YooKassa:', error);
-      return null;
-    }
-  }
-
-  async checkPaymentStatus(paymentId: string): Promise<YooKassaPayment | null> {
-    if (!this.yookassaEnabled) return null;
-
-    try {
-      const auth = Buffer.from(`${config.YOOKASSA_SHOP_ID}:${config.YOOKASSA_SECRET_KEY}`).toString('base64');
-
-      const response = await fetch(`https://api.yookassa.ru/v3/payments/${paymentId}`, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Basic ${auth}`,
-          'Content-Type': 'application/json'
-        }
-      });
-
-      if (!response.ok) {
-        logger.error('Ошибка при проверке статуса платежа YooKassa');
-        return null;
-      }
-
-      return await response.json() as YooKassaPayment;
-    } catch (error) {
-      logger.error('Ошибка при проверке статуса платежа:', error);
-      return null;
-    }
-  }
-
-  async processAutoRenewal(bot: Telegraf<BotContext>): Promise<void> {
-    if (!this.yookassaEnabled) {
-      logger.info('YooKassa не настроена, автопродление невозможно');
-      return;
-    }
-
-    try {
-      const expiring = await this.dbService.getExpiringSubscriptions(24);
-
-      for (const subscription of expiring as any[]) {
-        const userId = subscription.user_id;  // Database ID
-        const telegramId = subscription.telegram_id;  // Telegram ID для отправки
-
-        if (!subscription.payment_method_id) {
-          await bot.telegram.sendMessage(
-            parseInt(telegramId),
-            '⏰ Ваша подписка скоро закончится. Пожалуйста, продлите её командой /subscribe'
-          );
-          continue;
-        }
-
-        const plan = subscription.plan as 'monthly' | 'yearly';
-        const price = plan === 'yearly' ? config.YEARLY_PRICE * 100 : config.MONTHLY_PRICE * 100;
-        const description = `Автопродление ${plan === 'yearly' ? 'годовой' : 'месячной'} подписки`;
-
-        const payment = await this.createYooKassaPayment(
-          price,
-          description,
-          userId,  // Используем database ID
-          plan,
-          subscription.payment_method_id
-        );
-
-        if (!payment) {
-          await bot.telegram.sendMessage(
-            parseInt(telegramId),
-            '❌ Не удалось выполнить автопродление подписки. Пожалуйста, продлите вручную: /subscribe'
-          );
-          continue;
-        }
-
-        // Даём небольшую задержку и проверяем статус
-        await new Promise(resolve => setTimeout(resolve, 5000));
-        const status = await this.checkPaymentStatus(payment.id);
-
-        if (status?.status === 'succeeded') {
-          await this.subscriptionService.extendSubscription(userId, plan);
-          await bot.telegram.sendMessage(
-            parseInt(telegramId),
-            `✅ Подписка успешно продлена (${plan === 'yearly' ? 'годовая' : 'месячная'}).`
-          );
-        } else {
-          await bot.telegram.sendMessage(
-            parseInt(telegramId),
-            '❌ Автопродление не удалось. Пожалуйста, оплатите вручную: /subscribe'
-          );
-        }
-      }
-    } catch (error) {
-      logger.error('Ошибка при автопродлении подписок:', error);
-    }
-  }
-
-  async processExpiredSubscriptions(bot: Telegraf<BotContext>): Promise<void> {
-    try {
-      const expired = await this.dbService.getExpiredSubscriptions();
-
-      for (const subscription of expired as any[]) {
-        const telegramId = subscription.telegram_id;
-
-        await this.subscriptionService.expireSubscription(subscription.user_id);
-        await bot.telegram.sendMessage(
-          parseInt(telegramId),
-          '❌ Ваша подписка истекла. Все команды заблокированы. Чтобы продолжить, оформите подписку: /subscribe'
-        );
-      }
-    } catch (error) {
-      logger.error('Ошибка при обработке истёкших подписок:', error);
     }
   }
 }

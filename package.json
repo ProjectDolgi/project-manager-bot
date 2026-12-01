@@ -9,7 +9,9 @@
     "dev": "ts-node src/index.ts",
     "watch": "nodemon --exec ts-node src/index.ts",
     "setup-admin": "node scripts/setup-admin.js",
-    "setup-commands": "node scripts/setup-commands.js"
+    "setup-commands": "node scripts/setup-commands.js",
+    "test:yookassa": "node scripts/test-yookassa.js",
+    "test:payments": "node scripts/test-payment-flow.js"
   },
   "keywords": [
     "telegram",

@@ -14,6 +14,14 @@ export declare const config: {
     PAYMENT_PROVIDER_TOKEN: string;
     YOOKASSA_SHOP_ID: string;
     YOOKASSA_SECRET_KEY: string;
+    YOOKASSA_API_URL: string;
+    YOOKASSA_RETURN_URL: string;
+    YOOKASSA_AGENT_ID: string;
+    YOOKASSA_SEND_RECEIPT: boolean;
+    YOOKASSA_RECEIPT_EMAIL: string;
+    YOOKASSA_RECEIPT_PHONE: string;
+    YOOKASSA_VAT_CODE: number;
+    YOOKASSA_TAX_SYSTEM_CODE: number;
     TRIAL_DAYS: number;
     MONTHLY_PRICE: number;
     YEARLY_PRICE: number;

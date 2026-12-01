@@ -125,6 +125,18 @@ ${userTags}
     }
   });
 
+  // Проверка незавершённых платежей YooKassa (каждую минуту)
+  cron.schedule('* * * * *', async () => {
+    if (!paymentService) {
+      return;
+    }
+    try {
+      await paymentService.processPendingPayments(bot);
+    } catch (error) {
+      logger.error('Ошибка в cron задаче проверки платежей:', error);
+    }
+  });
+
   // Автопродление подписок (каждый день в 10:00)
   cron.schedule('0 10 * * *', async () => {
     try {

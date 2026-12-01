@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.setupSubscriptionMiddleware = void 0;
+exports.setupSubscriptionMiddleware = setupSubscriptionMiddleware;
 const logger_1 = require("../utils/logger");
 const ALLOWED_COMMANDS = ['/start', '/subscribe', '/subscription', '/help'];
 function setupSubscriptionMiddleware(bot, subscriptionService) {
@@ -38,4 +38,4 @@ function setupSubscriptionMiddleware(bot, subscriptionService) {
         }
     });
 }
-exports.setupSubscriptionMiddleware = setupSubscriptionMiddleware;
+//# sourceMappingURL=subscription.middleware.js.map
