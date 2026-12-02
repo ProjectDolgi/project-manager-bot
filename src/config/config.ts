@@ -3,6 +3,22 @@ import path from 'path';
 
 dotenv.config();
 
+/**
+ * Чистит значение переменной окружения от случайных пробелов, переносов строк
+ * и обрамляющих кавычек, которые часто появляются при вставке в панель хостинга.
+ */
+function cleanEnv(value: string | undefined): string {
+  if (!value) return '';
+  let result = value.trim();
+  if (
+    (result.startsWith('"') && result.endsWith('"')) ||
+    (result.startsWith("'") && result.endsWith("'"))
+  ) {
+    result = result.slice(1, -1).trim();
+  }
+  return result;
+}
+
 export const config = {
   // Telegram Bot
   BOT_TOKEN: process.env.BOT_TOKEN || '',
@@ -30,18 +46,18 @@ export const config = {
   PAYMENT_PROVIDER_TOKEN: process.env.PAYMENT_PROVIDER_TOKEN || '',
 
   // YooKassa (https://yookassa.ru/developers/api)
-  YOOKASSA_SHOP_ID: process.env.YOOKASSA_SHOP_ID || '',
-  YOOKASSA_SECRET_KEY: process.env.YOOKASSA_SECRET_KEY || '',
+  YOOKASSA_SHOP_ID: cleanEnv(process.env.YOOKASSA_SHOP_ID),
+  YOOKASSA_SECRET_KEY: cleanEnv(process.env.YOOKASSA_SECRET_KEY),
   // Базовый URL API (переопределяется в тестах)
-  YOOKASSA_API_URL: process.env.YOOKASSA_API_URL || 'https://api.yookassa.ru/v3',
+  YOOKASSA_API_URL: cleanEnv(process.env.YOOKASSA_API_URL) || 'https://api.yookassa.ru/v3',
   // Страница, на которую YooKassa вернёт пользователя после оплаты
-  YOOKASSA_RETURN_URL: process.env.YOOKASSA_RETURN_URL || 'https://t.me/',
+  YOOKASSA_RETURN_URL: cleanEnv(process.env.YOOKASSA_RETURN_URL) || 'https://t.me/',
   // agent_id нужен для фискальных чеков (самозанятые / агенты)
-  YOOKASSA_AGENT_ID: process.env.YOOKASSA_AGENT_ID || '',
+  YOOKASSA_AGENT_ID: cleanEnv(process.env.YOOKASSA_AGENT_ID),
   // Чеки по 54-ФЗ выключены по умолчанию, т.к. требуют email/телефон покупателя
-  YOOKASSA_SEND_RECEIPT: process.env.YOOKASSA_SEND_RECEIPT === 'true',
-  YOOKASSA_RECEIPT_EMAIL: process.env.YOOKASSA_RECEIPT_EMAIL || '',
-  YOOKASSA_RECEIPT_PHONE: process.env.YOOKASSA_RECEIPT_PHONE || '',
+  YOOKASSA_SEND_RECEIPT: cleanEnv(process.env.YOOKASSA_SEND_RECEIPT) === 'true',
+  YOOKASSA_RECEIPT_EMAIL: cleanEnv(process.env.YOOKASSA_RECEIPT_EMAIL),
+  YOOKASSA_RECEIPT_PHONE: cleanEnv(process.env.YOOKASSA_RECEIPT_PHONE),
   // Ставка НДС: 1 = без НДС
   YOOKASSA_VAT_CODE: parseInt(process.env.YOOKASSA_VAT_CODE || '1', 10),
   // Код системы налогообложения (1 = общая, 2 = УСН доход, ...)

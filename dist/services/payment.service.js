@@ -11,6 +11,21 @@ class PaymentService {
         this.dbService = dbService;
         this.subscriptionService = subscriptionService;
         this.yookassaEnabled = Boolean(config_1.config.YOOKASSA_SHOP_ID && config_1.config.YOOKASSA_SECRET_KEY);
+        // Безопасная диагностика: показываем shopId и длину ключа, но не сам ключ
+        if (this.yookassaEnabled) {
+            logger_1.logger.info(`YooKassa: enabled=true, shopId=${config_1.config.YOOKASSA_SHOP_ID}, ` +
+                `keyLength=${config_1.config.YOOKASSA_SECRET_KEY.length}, ` +
+                `api=${config_1.config.YOOKASSA_API_URL}, returnUrl=${config_1.config.YOOKASSA_RETURN_URL}`);
+            if (!/^\d+$/.test(config_1.config.YOOKASSA_SHOP_ID)) {
+                logger_1.logger.warn(`YOOKASSA_SHOP_ID должен состоять только из цифр, получено: "${config_1.config.YOOKASSA_SHOP_ID}"`);
+            }
+            if (!/^(test_|live_)/.test(config_1.config.YOOKASSA_SECRET_KEY)) {
+                logger_1.logger.warn(`YOOKASSA_SECRET_KEY должен начинаться с "test_" или "live_" (длина ${config_1.config.YOOKASSA_SECRET_KEY.length})`);
+            }
+        }
+        else {
+            logger_1.logger.warn('YooKassa: отключена (не заданы YOOKASSA_SHOP_ID и/или YOOKASSA_SECRET_KEY)');
+        }
     }
     isYooKassaEnabled() {
         return this.yookassaEnabled;
