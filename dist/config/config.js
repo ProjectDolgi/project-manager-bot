@@ -3,7 +3,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.config = void 0;
+exports.config = exports.ADMIN_TELEGRAM_IDS = void 0;
+exports.isAdminTelegramId = isAdminTelegramId;
 const dotenv_1 = __importDefault(require("dotenv"));
 const path_1 = __importDefault(require("path"));
 dotenv_1.default.config();
@@ -21,10 +22,37 @@ function cleanEnv(value) {
     }
     return result;
 }
+// Telegram ID администраторов, которым подписка не требуется и которые
+// могут выдавать/отзывать подписки другим пользователям.
+const DEFAULT_ADMIN_TELEGRAM_IDS = ['6433905414'];
+function parseAdminTelegramIds(value) {
+    const raw = cleanEnv(value);
+    if (!raw) {
+        return [...DEFAULT_ADMIN_TELEGRAM_IDS];
+    }
+    const ids = raw
+        .split(/[\s,;]+/)
+        .map((item) => cleanEnv(item).replace(/^@/, ''))
+        .filter(Boolean);
+    return ids.length > 0 ? ids : [...DEFAULT_ADMIN_TELEGRAM_IDS];
+}
+exports.ADMIN_TELEGRAM_IDS = parseAdminTelegramIds(process.env.ADMIN_TELEGRAM_IDS);
+/**
+ * Проверяет, является ли Telegram ID администратором.
+ * Администраторам подписка не нужна, и они могут управлять подписками других.
+ */
+function isAdminTelegramId(telegramId) {
+    if (telegramId === null || telegramId === undefined) {
+        return false;
+    }
+    return exports.ADMIN_TELEGRAM_IDS.includes(String(telegramId).trim());
+}
 exports.config = {
     // Telegram Bot
     BOT_TOKEN: process.env.BOT_TOKEN || '',
     WEBHOOK_URL: process.env.WEBHOOK_URL || '',
+    // Администраторы (подписка не требуется + могут выдавать подписки)
+    ADMIN_TELEGRAM_IDS: exports.ADMIN_TELEGRAM_IDS,
     // OpenAI
     OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
     OPENAI_MODEL: process.env.OPENAI_MODEL || 'gpt-4',

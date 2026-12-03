@@ -3,6 +3,7 @@ import { BotContext } from '../index';
 import { Services } from './index';
 import { logger } from '../utils/logger';
 import { escapeMarkdown } from '../utils/escapeMarkdown';
+import { isAdminTelegramId } from '../config/config';
 
 export function setupBasicCommands(bot: Telegraf<BotContext>, services: Services) {
   const { projectService, aiService, voiceService, subscriptionService } = services;
@@ -21,9 +22,13 @@ export function setupBasicCommands(bot: Telegraf<BotContext>, services: Services
         'project_manager'
       );
 
-      // Создаём пробную подписку
+      // Создаём пробную подписку (администратору — сразу полноценную)
       if (subscriptionService) {
-        await subscriptionService.ensureTrialSubscription(dbUser.id);
+        if (isAdminTelegramId(user.id.toString())) {
+          await subscriptionService.ensureAdminSubscription(user.id.toString());
+        } else {
+          await subscriptionService.ensureTrialSubscription(dbUser.id);
+        }
       }
 
       const welcomeMessage = `

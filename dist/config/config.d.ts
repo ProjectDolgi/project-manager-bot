@@ -1,6 +1,13 @@
+export declare const ADMIN_TELEGRAM_IDS: string[];
+/**
+ * Проверяет, является ли Telegram ID администратором.
+ * Администраторам подписка не нужна, и они могут управлять подписками других.
+ */
+export declare function isAdminTelegramId(telegramId: string | number | null | undefined): boolean;
 export declare const config: {
     BOT_TOKEN: string;
     WEBHOOK_URL: string;
+    ADMIN_TELEGRAM_IDS: string[];
     OPENAI_API_KEY: string;
     OPENAI_MODEL: string;
     DATABASE_PATH: string;

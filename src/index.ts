@@ -29,7 +29,10 @@ const BOT_COMMANDS = [
   { command: 'summary', description: '📋 Генерация отчета' },
   { command: 'setrole', description: '👑 Изменить роль пользователя (админ)' },
   { command: 'promote', description: '⬆️ Повысить до администратора (админ)' },
-  { command: 'roles', description: '👥 Просмотр ролей команды (админ)' }
+  { command: 'roles', description: '👥 Просмотр ролей команды (админ)' },
+  { command: 'grant', description: '🎁 Выдать подписку пользователю (админ)' },
+  { command: 'revoke', description: '🚫 Отозвать подписку (админ)' },
+  { command: 'subinfo', description: '📋 Подписка пользователя (админ)' }
 ];
 
 export interface BotContext extends Context {

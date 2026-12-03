@@ -2,10 +2,14 @@ import { Telegraf } from 'telegraf';
 import { BotContext } from '../index';
 import { DatabaseService } from '../services/database.service';
 import { SubscriptionService } from '../services/subscription.service';
+import { isAdminTelegramId } from '../config/config';
 import { logger } from '../utils/logger';
 
 // Хранилище состояний пользователей
 const userStates = new Map<string, any>();
+
+// Администраторы, которым подписка уже выдана в этом процессе
+const ensuredAdmins = new Set<string>();
 
 const ALLOWED_COMMANDS = ['/start', '/subscribe', '/subscription', '/help'];
 
@@ -42,8 +46,18 @@ export function setupMiddleware(
   bot.use(async (ctx, next) => {
     if (ctx.from) {
       try {
-        const user = await dbService.getUserByTelegramId(ctx.from.id.toString());
+        const telegramId = ctx.from.id.toString();
+        const isAdmin = isAdminTelegramId(telegramId);
+        const user = await dbService.getUserByTelegramId(telegramId);
         ctx.user = user;
+
+        // Администраторам подписка не нужна — выдаём её автоматически
+        if (isAdmin && subscriptionService && !ensuredAdmins.has(telegramId)) {
+          const adminSubscription = await subscriptionService.ensureAdminSubscription(telegramId);
+          if (adminSubscription) {
+            ensuredAdmins.add(telegramId);
+          }
+        }
 
         // Проверяем подписку для команд
         if (subscriptionService && user && ctx.message && 'text' in ctx.message) {
@@ -52,7 +66,7 @@ export function setupMiddleware(
           if (text.startsWith('/')) {
             const command = text.split(' ')[0].toLowerCase();
 
-            if (!ALLOWED_COMMANDS.includes(command)) {
+            if (!ALLOWED_COMMANDS.includes(command) && !isAdmin) {
               // ИСПРАВЛЕНИЕ: Проверить что user.id существует и имеет правильный тип
               if (!user.id || typeof user.id !== 'number') {
                 logger.error(`Ошибка: некорректный user.id для пользователя ${ctx.from.id}: ${user.id}`);

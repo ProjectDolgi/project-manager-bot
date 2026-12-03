@@ -3,8 +3,65 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.setupAdminCommands = setupAdminCommands;
 const logger_1 = require("../utils/logger");
 const escapeMarkdown_1 = require("../utils/escapeMarkdown");
+const config_1 = require("../config/config");
 function setupAdminCommands(bot, services) {
-    const { projectService } = services;
+    const { projectService, subscriptionService } = services;
+    /**
+     * Проверяет, что команду выполняет администратор.
+     * Администратор — это либо Telegram ID из ADMIN_TELEGRAM_IDS,
+     * либо пользователь с ролью admin в базе.
+     */
+    async function getAdminUser(ctx) {
+        const telegramId = ctx.from?.id?.toString() || '';
+        if (!telegramId) {
+            return null;
+        }
+        const dbUser = await projectService.getUserByTelegramId(telegramId);
+        if ((0, config_1.isAdminTelegramId)(telegramId) || dbUser?.role === 'admin') {
+            return dbUser || { telegram_id: telegramId, name: 'admin', role: 'admin' };
+        }
+        return null;
+    }
+    /**
+     * Ищет пользователя по Telegram ID или @username.
+     */
+    async function resolveTargetUser(raw) {
+        const value = raw.trim().replace(/^@/, '');
+        if (!value) {
+            return null;
+        }
+        if (/^\d+$/.test(value)) {
+            return projectService.getUserByTelegramId(value);
+        }
+        const users = await projectService.getAllUsers();
+        return (users.find((user) => (user.username || '').toLowerCase() === value.toLowerCase()) || null);
+    }
+    function formatDate(value) {
+        if (!value) {
+            return '—';
+        }
+        const normalized = value.includes('T') ? value : value.replace(' ', 'T') + 'Z';
+        const date = new Date(normalized);
+        if (Number.isNaN(date.getTime())) {
+            return value;
+        }
+        return date.toLocaleDateString('ru-RU');
+    }
+    function daysLeft(value) {
+        if (!value) {
+            return 0;
+        }
+        const normalized = value.includes('T') ? value : value.replace(' ', 'T') + 'Z';
+        const end = new Date(normalized).getTime();
+        if (Number.isNaN(end)) {
+            return 0;
+        }
+        return Math.max(0, Math.ceil((end - Date.now()) / (1000 * 60 * 60 * 24)));
+    }
+    function describeUser(user) {
+        const username = user.username ? ` (@${user.username})` : '';
+        return `${user.name}${username}, ID ${user.telegram_id}`;
+    }
     // Команда /setrole - изменение роли пользователя
     bot.command('setrole', async (ctx) => {
         try {
@@ -221,6 +278,137 @@ ${roleEmoji} *Новая роль:* \`${(0, escapeMarkdown_1.escapeMarkdown)(new
         catch (error) {
             logger_1.logger.error('Ошибка в команде /roles:', error);
             await ctx.reply('❌ Ошибка при получении списка ролей.');
+        }
+    });
+    // Команда /grant - выдать или продлить подписку
+    bot.command('grant', async (ctx) => {
+        try {
+            const admin = await getAdminUser(ctx);
+            if (!admin) {
+                await ctx.reply('❌ Только администраторы могут выдавать подписки.');
+                return;
+            }
+            const args = (ctx.message?.text || '').split(/\s+/).slice(1);
+            if (args.length < 2) {
+                await ctx.reply('📝 Использование:\n' +
+                    '/grant <telegram_id|@username> <monthly|yearly> [дней]\n\n' +
+                    'Примеры:\n' +
+                    '/grant 123456789 monthly\n' +
+                    '/grant @username yearly\n' +
+                    '/grant 123456789 monthly 45');
+                return;
+            }
+            const [targetRaw, planRaw, daysRaw] = args;
+            const plan = planRaw === 'monthly' || planRaw === 'yearly' ? planRaw : null;
+            if (!plan) {
+                await ctx.reply('❌ Тариф должен быть monthly или yearly.');
+                return;
+            }
+            let days;
+            if (daysRaw !== undefined) {
+                days = Number(daysRaw);
+                if (!Number.isInteger(days) || days <= 0 || days > 3650) {
+                    await ctx.reply('❌ Количество дней должно быть целым числом от 1 до 3650.');
+                    return;
+                }
+            }
+            const target = await resolveTargetUser(targetRaw);
+            if (!target) {
+                await ctx.reply(`❌ Пользователь "${targetRaw}" не найден.\n\n` +
+                    'Пользователь должен хотя бы раз выполнить /start в боте.');
+                return;
+            }
+            const subscription = await subscriptionService.grantSubscription(target.id, plan, days);
+            const grantedDays = days || (plan === 'yearly' ? 365 : 30);
+            await ctx.reply('✅ Подписка выдана\n\n' +
+                `👤 Пользователь: ${describeUser(target)}\n` +
+                `📦 Тариф: ${plan}\n` +
+                `⏳ Добавлено дней: ${grantedDays}\n` +
+                `📅 Действует до: ${formatDate(subscription.end_date)} (${daysLeft(subscription.end_date)} дн.)`);
+            if (target.telegram_id !== ctx.from?.id?.toString()) {
+                try {
+                    await bot.telegram.sendMessage(target.telegram_id, '🎁 Вам выдана подписка!\n\n' +
+                        `📦 Тариф: ${plan}\n` +
+                        `📅 Действует до: ${formatDate(subscription.end_date)} (${daysLeft(subscription.end_date)} дн.)\n\n` +
+                        'Проверить статус: /subscription');
+                }
+                catch (error) {
+                    logger_1.logger.warn('Не удалось уведомить пользователя о выдаче подписки:', error);
+                }
+            }
+        }
+        catch (error) {
+            logger_1.logger.error('Ошибка в команде /grant:', error);
+            await ctx.reply('❌ Не удалось выдать подписку.');
+        }
+    });
+    // Команда /revoke - отозвать подписку
+    bot.command('revoke', async (ctx) => {
+        try {
+            const admin = await getAdminUser(ctx);
+            if (!admin) {
+                await ctx.reply('❌ Только администраторы могут отзывать подписки.');
+                return;
+            }
+            const args = (ctx.message?.text || '').split(/\s+/).slice(1);
+            if (args.length !== 1) {
+                await ctx.reply('📝 Использование: /revoke <telegram_id|@username>');
+                return;
+            }
+            const target = await resolveTargetUser(args[0]);
+            if (!target) {
+                await ctx.reply(`❌ Пользователь "${args[0]}" не найден.`);
+                return;
+            }
+            const existing = await subscriptionService.getSubscriptionInfo(target.id);
+            if (!existing.subscription) {
+                await ctx.reply(`ℹ️ У пользователя ${describeUser(target)} нет подписки.`);
+                return;
+            }
+            await subscriptionService.revokeSubscription(target.id);
+            await ctx.reply('✅ Подписка отозвана\n\n' +
+                `👤 Пользователь: ${describeUser(target)}\n` +
+                '❌ Статус: отменена');
+            if (target.telegram_id !== ctx.from?.id?.toString()) {
+                try {
+                    await bot.telegram.sendMessage(target.telegram_id, '❌ Ваша подписка была отозвана администратором.\n\n' +
+                        'Оформить новую: /subscribe');
+                }
+                catch (error) {
+                    logger_1.logger.warn('Не удалось уведомить пользователя об отзыве подписки:', error);
+                }
+            }
+        }
+        catch (error) {
+            logger_1.logger.error('Ошибка в команде /revoke:', error);
+            await ctx.reply('❌ Не удалось отозвать подписку.');
+        }
+    });
+    // Команда /subinfo - информация о подписке пользователя
+    bot.command('subinfo', async (ctx) => {
+        try {
+            const admin = await getAdminUser(ctx);
+            if (!admin) {
+                await ctx.reply('❌ Только администраторы могут смотреть подписки пользователей.');
+                return;
+            }
+            const args = (ctx.message?.text || '').split(/\s+/).slice(1);
+            if (args.length !== 1) {
+                await ctx.reply('📝 Использование: /subinfo <telegram_id|@username>');
+                return;
+            }
+            const target = await resolveTargetUser(args[0]);
+            if (!target) {
+                await ctx.reply(`❌ Пользователь "${args[0]}" не найден.`);
+                return;
+            }
+            const info = await subscriptionService.getSubscriptionInfo(target.id);
+            await ctx.reply(`👤 ${describeUser(target)}\n\n` +
+                subscriptionService.formatSubscriptionMessage(info));
+        }
+        catch (error) {
+            logger_1.logger.error('Ошибка в команде /subinfo:', error);
+            await ctx.reply('❌ Не удалось получить информацию о подписке.');
         }
     });
 }

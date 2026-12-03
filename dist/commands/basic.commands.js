@@ -4,6 +4,7 @@ exports.setupBasicCommands = setupBasicCommands;
 const telegraf_1 = require("telegraf");
 const logger_1 = require("../utils/logger");
 const escapeMarkdown_1 = require("../utils/escapeMarkdown");
+const config_1 = require("../config/config");
 function setupBasicCommands(bot, services) {
     const { projectService, aiService, voiceService, subscriptionService } = services;
     // Команда /start
@@ -14,9 +15,14 @@ function setupBasicCommands(bot, services) {
                 return;
             // Регистрируем пользователя
             const dbUser = await projectService.registerUser(user.id.toString(), user.first_name + (user.last_name ? ` ${user.last_name}` : ''), user.username, 'project_manager');
-            // Создаём пробную подписку
+            // Создаём пробную подписку (администратору — сразу полноценную)
             if (subscriptionService) {
-                await subscriptionService.ensureTrialSubscription(dbUser.id);
+                if ((0, config_1.isAdminTelegramId)(user.id.toString())) {
+                    await subscriptionService.ensureAdminSubscription(user.id.toString());
+                }
+                else {
+                    await subscriptionService.ensureTrialSubscription(dbUser.id);
+                }
             }
             const welcomeMessage = `
 🚀 *Добро пожаловать в Проджект Менеджер Бот!*

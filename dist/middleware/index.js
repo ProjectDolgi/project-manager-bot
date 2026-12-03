@@ -4,9 +4,12 @@ exports.setupMiddleware = setupMiddleware;
 exports.setUserState = setUserState;
 exports.getUserState = getUserState;
 exports.clearUserState = clearUserState;
+const config_1 = require("../config/config");
 const logger_1 = require("../utils/logger");
 // Хранилище состояний пользователей
 const userStates = new Map();
+// Администраторы, которым подписка уже выдана в этом процессе
+const ensuredAdmins = new Set();
 const ALLOWED_COMMANDS = ['/start', '/subscribe', '/subscription', '/help'];
 function setupMiddleware(bot, dbService, subscriptionService) {
     // Middleware для логирования
@@ -35,14 +38,23 @@ function setupMiddleware(bot, dbService, subscriptionService) {
     bot.use(async (ctx, next) => {
         if (ctx.from) {
             try {
-                const user = await dbService.getUserByTelegramId(ctx.from.id.toString());
+                const telegramId = ctx.from.id.toString();
+                const isAdmin = (0, config_1.isAdminTelegramId)(telegramId);
+                const user = await dbService.getUserByTelegramId(telegramId);
                 ctx.user = user;
+                // Администраторам подписка не нужна — выдаём её автоматически
+                if (isAdmin && subscriptionService && !ensuredAdmins.has(telegramId)) {
+                    const adminSubscription = await subscriptionService.ensureAdminSubscription(telegramId);
+                    if (adminSubscription) {
+                        ensuredAdmins.add(telegramId);
+                    }
+                }
                 // Проверяем подписку для команд
                 if (subscriptionService && user && ctx.message && 'text' in ctx.message) {
                     const text = ctx.message.text;
                     if (text.startsWith('/')) {
                         const command = text.split(' ')[0].toLowerCase();
-                        if (!ALLOWED_COMMANDS.includes(command)) {
+                        if (!ALLOWED_COMMANDS.includes(command) && !isAdmin) {
                             // ИСПРАВЛЕНИЕ: Проверить что user.id существует и имеет правильный тип
                             if (!user.id || typeof user.id !== 'number') {
                                 logger_1.logger.error(`Ошибка: некорректный user.id для пользователя ${ctx.from.id}: ${user.id}`);
