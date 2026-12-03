@@ -15,7 +15,8 @@ class PaymentService {
         if (this.yookassaEnabled) {
             logger_1.logger.info(`YooKassa: enabled=true, shopId=${config_1.config.YOOKASSA_SHOP_ID}, ` +
                 `keyLength=${config_1.config.YOOKASSA_SECRET_KEY.length}, ` +
-                `api=${config_1.config.YOOKASSA_API_URL}, returnUrl=${config_1.config.YOOKASSA_RETURN_URL}`);
+                `api=${config_1.config.YOOKASSA_API_URL}, returnUrl=${config_1.config.YOOKASSA_RETURN_URL}, ` +
+                `savePaymentMethod=${config_1.config.YOOKASSA_SAVE_PAYMENT_METHOD}`);
             if (!/^\d+$/.test(config_1.config.YOOKASSA_SHOP_ID)) {
                 logger_1.logger.warn(`YOOKASSA_SHOP_ID должен состоять только из цифр, получено: "${config_1.config.YOOKASSA_SHOP_ID}"`);
             }
@@ -149,10 +150,14 @@ class PaymentService {
         }
         if (options.paymentMethodId) {
             body.payment_method_id = options.paymentMethodId;
-            body.save_payment_method = false;
         }
         else {
-            body.save_payment_method = options.savePaymentMethod !== false;
+            // ВАЖНО: save_payment_method=true требует разрешённых recurring-платежей.
+            // У большинства магазинов их нет — YooKassa отвечает 403 forbidden.
+            const shouldSave = options.savePaymentMethod ?? config_1.config.YOOKASSA_SAVE_PAYMENT_METHOD;
+            if (shouldSave) {
+                body.save_payment_method = true;
+            }
             body.confirmation = {
                 type: 'redirect',
                 return_url: config_1.config.YOOKASSA_RETURN_URL
@@ -251,7 +256,10 @@ class PaymentService {
                 message: 'Не удалось получить статус платежа. Попробуйте позже.'
             };
         }
-        await this.dbService.updatePaymentStatus(paymentId, payment.status, payment.payment_method?.id);
+        // payment_method.id приходит и для одноразовой оплаты. Для автопродления
+        // использовать его можно только если YooKassa пометила способ как saved.
+        const savedPaymentMethodId = payment.payment_method?.saved === true ? payment.payment_method.id : undefined;
+        await this.dbService.updatePaymentStatus(paymentId, payment.status, savedPaymentMethodId);
         if (payment.status !== 'succeeded') {
             return {
                 found: true,
@@ -274,8 +282,8 @@ class PaymentService {
             };
         }
         try {
-            await this.applyPaidSubscription(record, payment.payment_method?.id);
-            await this.dbService.markPaymentProcessed(paymentId, payment.payment_method?.id);
+            await this.applyPaidSubscription(record, savedPaymentMethodId);
+            await this.dbService.markPaymentProcessed(paymentId, savedPaymentMethodId);
             return {
                 found: true,
                 activated: true,
@@ -313,6 +321,10 @@ class PaymentService {
         else {
             await this.subscriptionService.activateSubscription(record.user_id, record.plan, paymentMethodId);
             logger_1.logger.info(`Подписка user_id=${record.user_id} активирована (${record.plan}) по платежу ${record.payment_id}`);
+        }
+        // Если карта не сохраняется (нет recurring), автопродление технически невозможно
+        if (!paymentMethodId) {
+            await this.dbService.setAutoRenew(record.user_id, false);
         }
     }
     /**

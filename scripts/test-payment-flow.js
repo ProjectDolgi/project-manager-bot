@@ -21,6 +21,7 @@ const MOCK_SECRET = 'test_mock_secret_key_for_local_tests';
 // ---- Mock YooKassa -------------------------------------------------------
 const payments = new Map(); // id -> payment
 const byIdempotenceKey = new Map(); // key -> id
+let lastCreateBody = null;
 
 function createMockServer() {
   const server = http.createServer((req, res) => {
@@ -97,6 +98,17 @@ function createMockServer() {
           });
         }
 
+        // Магазин без recurring-платежей: сохранение карты запрещено
+        if (body.save_payment_method === true) {
+          return send(403, {
+            type: 'error',
+            code: 'forbidden',
+            description: "This store can't make recurring payments. Contact the YooMoney manager to learn more"
+          });
+        }
+
+        lastCreateBody = body;
+
         const id = randomUUID();
         payments.set(id, {
           id,
@@ -105,6 +117,7 @@ function createMockServer() {
           amount: body.amount,
           description: body.description,
           metadata: body.metadata,
+          _saved: body.save_payment_method === true,
           confirmation: {
             type: 'redirect',
             confirmation_url: `https://yoomoney.ru/checkout/payments/v2/contract?orderId=${id}`
@@ -128,7 +141,12 @@ function markPaid(id) {
   if (!payment) throw new Error('unknown payment ' + id);
   payment.status = 'succeeded';
   payment.paid = true;
-  payment.payment_method = { id: 'pm_mock_123', saved: true, type: 'bank_card', title: 'Mock card' };
+  payment.payment_method = {
+    id: 'pm_mock_123',
+    saved: Boolean(payment._saved),
+    type: 'bank_card',
+    title: 'Mock card'
+  };
 }
 
 function markCanceled(id) {
@@ -203,6 +221,10 @@ async function main() {
   const buttons = JSON.stringify(reply.extra || {});
   check(buttons.includes('check_payment:'), 'есть кнопка check_payment:<paymentId>');
   check(buttons.includes('https://yoomoney.ru/'), 'есть HTTPS-ссылка на оплату');
+  check(
+    lastCreateBody && lastCreateBody.save_payment_method !== true,
+    'не запрашивает сохранение карты (recurring) — иначе магазин вернёт 403'
+  );
 
   const pending = await db.getPendingPayments();
   check(pending.length === 1, 'в БД создан ровно один pending-платёж');
@@ -225,6 +247,7 @@ async function main() {
   const sub = await db.getSubscriptionByUserId(user.id);
   check(sub.status === 'active', 'subscription.status = active');
   check(sub.plan === 'monthly', 'subscription.plan = monthly');
+  check(sub.auto_renew === 0, 'автопродление отключено (карта не сохраняется)');
   const endBeforeRepeat = sub.end_date;
 
   // ---- Сценарий 4: повторная проверка не продлевает второй раз ----

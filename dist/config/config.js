@@ -54,6 +54,8 @@ exports.config = {
     YOOKASSA_SEND_RECEIPT: cleanEnv(process.env.YOOKASSA_SEND_RECEIPT) === 'true',
     YOOKASSA_RECEIPT_EMAIL: cleanEnv(process.env.YOOKASSA_RECEIPT_EMAIL),
     YOOKASSA_RECEIPT_PHONE: cleanEnv(process.env.YOOKASSA_RECEIPT_PHONE),
+    // Сохранение карты для автопродления. Включать только если магазин поддерживает recurring-платежи!
+    YOOKASSA_SAVE_PAYMENT_METHOD: cleanEnv(process.env.YOOKASSA_SAVE_PAYMENT_METHOD) === 'true',
     // Ставка НДС: 1 = без НДС
     YOOKASSA_VAT_CODE: parseInt(process.env.YOOKASSA_VAT_CODE || '1', 10),
     // Код системы налогообложения (1 = общая, 2 = УСН доход, ...)

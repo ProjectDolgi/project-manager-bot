@@ -20,6 +20,7 @@ export declare const config: {
     YOOKASSA_SEND_RECEIPT: boolean;
     YOOKASSA_RECEIPT_EMAIL: string;
     YOOKASSA_RECEIPT_PHONE: string;
+    YOOKASSA_SAVE_PAYMENT_METHOD: boolean;
     YOOKASSA_VAT_CODE: number;
     YOOKASSA_TAX_SYSTEM_CODE: number;
     TRIAL_DAYS: number;
