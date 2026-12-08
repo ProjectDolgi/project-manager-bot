@@ -11,6 +11,7 @@ export class VoiceService {
   constructor() {
     this.openai = new OpenAI({
       apiKey: config.OPENAI_API_KEY,
+      baseURL: config.OPENAI_BASE_URL,
     });
     
     // Создаем папку для загрузок если её нет

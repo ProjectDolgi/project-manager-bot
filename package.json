@@ -12,7 +12,8 @@
     "setup-commands": "node scripts/setup-commands.js",
     "test:yookassa": "node scripts/test-yookassa.js",
     "test:payments": "node scripts/test-payment-flow.js",
-    "test:admin": "node scripts/test-admin-subscription.js"
+    "test:admin": "node scripts/test-admin-subscription.js",
+    "test:ai": "node scripts/test-ai.js"
   },
   "keywords": [
     "telegram",

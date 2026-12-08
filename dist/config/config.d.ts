@@ -1,3 +1,12 @@
+export declare const BOT_USERNAME: string;
+/**
+ * Приводит YOOKASSA_RETURN_URL к ссылке на нашего бота.
+ * Если в переменной случайно указан личный профиль (например,
+ * https://t.me/Tryagaindeer) или пустая ссылка https://t.me/,
+ * пользователь после оплаты должен вернуться в бота @ProjectDolgi_bot.
+ * Ссылки на сторонние сайты оставляем без изменений.
+ */
+export declare function resolveYooKassaReturnUrl(value: string | undefined, botUsername: string): string;
 export declare const ADMIN_TELEGRAM_IDS: string[];
 /**
  * Проверяет, является ли Telegram ID администратором.
@@ -6,9 +15,11 @@ export declare const ADMIN_TELEGRAM_IDS: string[];
 export declare function isAdminTelegramId(telegramId: string | number | null | undefined): boolean;
 export declare const config: {
     BOT_TOKEN: string;
+    BOT_USERNAME: string;
     WEBHOOK_URL: string;
     ADMIN_TELEGRAM_IDS: string[];
     OPENAI_API_KEY: string;
+    OPENAI_BASE_URL: string;
     OPENAI_MODEL: string;
     DATABASE_PATH: string;
     ADMIN_CHAT_ID: string;

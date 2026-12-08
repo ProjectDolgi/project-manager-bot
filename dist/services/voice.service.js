@@ -13,6 +13,7 @@ class VoiceService {
     constructor() {
         this.openai = new openai_1.default({
             apiKey: config_1.config.OPENAI_API_KEY,
+            baseURL: config_1.config.OPENAI_BASE_URL,
         });
         // Создаем папку для загрузок если её нет
         this.downloadsDir = path_1.default.resolve(process.cwd(), 'downloads');

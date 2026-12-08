@@ -23,6 +23,60 @@ function cleanEnv(value: string | undefined): string {
 // могут выдавать/отзывать подписки другим пользователям.
 const DEFAULT_ADMIN_TELEGRAM_IDS = ['6433905414'];
 
+// Имя бота — используется для ссылки возврата после оплаты.
+const DEFAULT_BOT_USERNAME = 'ProjectDolgi_bot';
+
+function normalizeBotUsername(value: string | undefined): string {
+  const raw = cleanEnv(value)
+    .replace(/^@/, '')
+    .replace(/^https?:\/\/t\.me\//i, '')
+    .replace(/\/+$/, '');
+
+  return raw || DEFAULT_BOT_USERNAME;
+}
+
+export const BOT_USERNAME = normalizeBotUsername(process.env.BOT_USERNAME);
+
+/**
+ * Приводит YOOKASSA_RETURN_URL к ссылке на нашего бота.
+ * Если в переменной случайно указан личный профиль (например,
+ * https://t.me/Tryagaindeer) или пустая ссылка https://t.me/,
+ * пользователь после оплаты должен вернуться в бота @ProjectDolgi_bot.
+ * Ссылки на сторонние сайты оставляем без изменений.
+ */
+export function resolveYooKassaReturnUrl(
+  value: string | undefined,
+  botUsername: string
+): string {
+  const botUrl = `https://t.me/${botUsername}`;
+  const raw = cleanEnv(value);
+
+  if (!raw) {
+    return botUrl;
+  }
+
+  let candidate = raw;
+  if (candidate.startsWith('@')) {
+    candidate = `https://t.me/${candidate.slice(1)}`;
+  } else if (/^[A-Za-z0-9_]+$/.test(candidate)) {
+    // Просто имя пользователя без схемы
+    candidate = `https://t.me/${candidate}`;
+  }
+
+  try {
+    const url = new URL(candidate);
+    if (url.hostname === 't.me' || url.hostname === 'telegram.me') {
+      // Для Telegram всегда возвращаем в нашего бота, даже если в переменной
+      // случайно указан личный профиль.
+      return botUrl;
+    }
+  } catch {
+    return botUrl;
+  }
+
+  return raw;
+}
+
 function parseAdminTelegramIds(value: string | undefined): string[] {
   const raw = cleanEnv(value);
   if (!raw) {
@@ -39,6 +93,14 @@ function parseAdminTelegramIds(value: string | undefined): string[] {
 
 export const ADMIN_TELEGRAM_IDS = parseAdminTelegramIds(process.env.ADMIN_TELEGRAM_IDS);
 
+// OpenAI / OpenRouter. OpenRouter работает через тот же SDK, но с другим
+// base URL и моделью вида "openai/gpt-4o-mini".
+const OPENAI_BASE_URL =
+  cleanEnv(process.env.OPENAI_BASE_URL) || 'https://api.openai.com/v1';
+const OPENAI_MODEL =
+  cleanEnv(process.env.OPENAI_MODEL) ||
+  (/openrouter\.ai/i.test(OPENAI_BASE_URL) ? 'openai/gpt-4o-mini' : 'gpt-4o-mini');
+
 /**
  * Проверяет, является ли Telegram ID администратором.
  * Администраторам подписка не нужна, и они могут управлять подписками других.
@@ -54,14 +116,16 @@ export function isAdminTelegramId(telegramId: string | number | null | undefined
 export const config = {
   // Telegram Bot
   BOT_TOKEN: process.env.BOT_TOKEN || '',
+  BOT_USERNAME,
   WEBHOOK_URL: process.env.WEBHOOK_URL || '',
 
   // Администраторы (подписка не требуется + могут выдавать подписки)
   ADMIN_TELEGRAM_IDS,
 
-  // OpenAI
-  OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
-  OPENAI_MODEL: process.env.OPENAI_MODEL || 'gpt-4',
+  // OpenAI / OpenRouter
+  OPENAI_API_KEY: cleanEnv(process.env.OPENAI_API_KEY),
+  OPENAI_BASE_URL,
+  OPENAI_MODEL,
 
   // Database
   DATABASE_PATH: process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'bot.db'),
@@ -85,8 +149,9 @@ export const config = {
   YOOKASSA_SECRET_KEY: cleanEnv(process.env.YOOKASSA_SECRET_KEY),
   // Базовый URL API (переопределяется в тестах)
   YOOKASSA_API_URL: cleanEnv(process.env.YOOKASSA_API_URL) || 'https://api.yookassa.ru/v3',
-  // Страница, на которую YooKassa вернёт пользователя после оплаты
-  YOOKASSA_RETURN_URL: cleanEnv(process.env.YOOKASSA_RETURN_URL) || 'https://t.me/',
+  // Страница, на которую YooKassa вернёт пользователя после оплаты.
+  // Для Telegram-ссылок всегда приводим к боту @ProjectDolgi_bot.
+  YOOKASSA_RETURN_URL: resolveYooKassaReturnUrl(process.env.YOOKASSA_RETURN_URL, BOT_USERNAME),
   // agent_id нужен для фискальных чеков (самозанятые / агенты)
   YOOKASSA_AGENT_ID: cleanEnv(process.env.YOOKASSA_AGENT_ID),
   // Чеки по 54-ФЗ выключены по умолчанию, т.к. требуют email/телефон покупателя

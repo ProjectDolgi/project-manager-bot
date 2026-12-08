@@ -9,9 +9,36 @@ const config_1 = require("../config/config");
 const logger_1 = require("../utils/logger");
 class AIService {
     constructor() {
+        const baseURL = config_1.config.OPENAI_BASE_URL;
+        const isOpenRouter = /openrouter\.ai/i.test(baseURL);
         this.openai = new openai_1.default({
             apiKey: config_1.config.OPENAI_API_KEY,
+            baseURL,
+            ...(isOpenRouter
+                ? {
+                    defaultHeaders: {
+                        'HTTP-Referer': `https://t.me/${config_1.config.BOT_USERNAME}`,
+                        'X-Title': 'Project Manager Bot'
+                    }
+                }
+                : {})
         });
+        // Безопасная диагностика: видно, какой провайдер и модель использует бот.
+        if (!config_1.config.OPENAI_API_KEY) {
+            logger_1.logger.warn('AI: отключён — не задан OPENAI_API_KEY. Добавьте ключ OpenAI или OpenRouter в переменные.');
+        }
+        else {
+            logger_1.logger.info(`AI: enabled=true, provider=${isOpenRouter ? 'openrouter' : 'openai'}, ` +
+                `baseUrl=${baseURL}, model=${config_1.config.OPENAI_MODEL}, ` +
+                `keyLength=${config_1.config.OPENAI_API_KEY.length}`);
+            if (isOpenRouter && !config_1.config.OPENAI_MODEL.includes('/')) {
+                logger_1.logger.warn(`AI: для OpenRouter модель должна быть вида "provider/model", сейчас: "${config_1.config.OPENAI_MODEL}"`);
+            }
+            if (!isOpenRouter && /^sk-or-/.test(config_1.config.OPENAI_API_KEY)) {
+                logger_1.logger.warn('AI: похоже, используется ключ OpenRouter, но OPENAI_BASE_URL не указывает на OpenRouter. ' +
+                    'Установите OPENAI_BASE_URL=https://openrouter.ai/api/v1');
+            }
+        }
     }
     // Создание системного контекста бота
     async createBotContext(projectService) {
@@ -139,8 +166,31 @@ class AIService {
             return completion.choices[0]?.message?.content || 'Не удалось получить ответ от ИИ';
         }
         catch (error) {
-            logger_1.logger.error('Ошибка при обработке вопроса с контекстом:', error);
-            return 'Произошла ошибка при обработке вашего вопроса. Попробуйте позже.';
+            const status = error?.status;
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            logger_1.logger.error(`Ошибка при обработке вопроса с контекстом (status=${status || 'n/a'}): ${errorMessage}`);
+            if (!config_1.config.OPENAI_API_KEY) {
+                return 'AI не настроен: администратору нужно добавить OPENAI_API_KEY в переменные бота.';
+            }
+            if (/^sk-or-/.test(config_1.config.OPENAI_API_KEY) && !/openrouter\.ai/i.test(config_1.config.OPENAI_BASE_URL)) {
+                return 'AI не настроен: для ключа OpenRouter укажите OPENAI_BASE_URL=https://openrouter.ai/api/v1 и модель вида openai/gpt-4o-mini.';
+            }
+            if (status === 401 || status === 403) {
+                return 'AI отклонил ключ (401/403). Проверьте OPENAI_API_KEY.';
+            }
+            if (status === 404) {
+                return `AI не нашёл модель "${config_1.config.OPENAI_MODEL}". Проверьте OPENAI_MODEL.`;
+            }
+            if (status === 402) {
+                return 'На балансе AI-провайдера недостаточно средств (402). Пополните баланс.';
+            }
+            if (status === 400) {
+                return `AI отклонил запрос (400). Проверьте OPENAI_MODEL "${config_1.config.OPENAI_MODEL}".`;
+            }
+            if (status === 429) {
+                return 'AI временно ограничил количество запросов (429). Попробуйте позже.';
+            }
+            return 'Не удалось получить ответ от AI. Проверьте OPENAI_API_KEY, OPENAI_BASE_URL и OPENAI_MODEL.';
         }
     }
     async analyzeTeamStatus(dailyStatuses, projectService) {
