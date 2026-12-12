@@ -175,6 +175,13 @@ class DatabaseService {
         );
       `);
             await this.db.exec(`
+        CREATE TABLE IF NOT EXISTS settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+            await this.db.exec(`
         CREATE INDEX IF NOT EXISTS idx_payments_status ON payments(status, processed);
       `);
             // МИГРАЦИИ ДЛЯ ОБНОВЛЕНИЯ СУЩЕСТВУЮЩИХ ТАБЛИЦ
@@ -245,6 +252,45 @@ class DatabaseService {
         await this.db.run('UPDATE users SET role = ? WHERE telegram_id = ?', [newRole, telegramId]);
         const user = await this.db.get('SELECT * FROM users WHERE telegram_id = ?', [telegramId]);
         return user || null;
+    }
+    /**
+     * Полностью удаляет пользователя из команды.
+     * Задачи остаются, но без исполнителя; подписка и статусы удаляются.
+     * История платежей сохраняется для отчётности.
+     */
+    async deleteUser(userId) {
+        if (!this.db)
+            throw new Error('База данных не подключена');
+        await this.db.exec('BEGIN');
+        try {
+            await this.db.run('UPDATE tasks SET assignee_id = NULL WHERE assignee_id = ?', [userId]);
+            await this.db.run('DELETE FROM daily_status WHERE user_id = ?', [userId]);
+            await this.db.run('DELETE FROM subscriptions WHERE user_id = ?', [userId]);
+            await this.db.run('DELETE FROM users WHERE id = ?', [userId]);
+            await this.db.exec('COMMIT');
+        }
+        catch (error) {
+            await this.db.exec('ROLLBACK');
+            throw error;
+        }
+    }
+    // Настройки бота (например, включён ли автоматический Daily Standup)
+    async getSetting(key, defaultValue = '') {
+        if (!this.db)
+            throw new Error('База данных не подключена');
+        const row = await this.db.get('SELECT value FROM settings WHERE key = ?', [key]);
+        return row?.value ?? defaultValue;
+    }
+    async setSetting(key, value) {
+        if (!this.db)
+            throw new Error('База данных не подключена');
+        await this.db.run(`
+      INSERT INTO settings (key, value, updated_at)
+      VALUES (?, ?, datetime('now'))
+      ON CONFLICT(key) DO UPDATE SET
+        value = excluded.value,
+        updated_at = datetime('now')
+    `, [key, value]);
     }
     // Методы для работы с проектами
     async createProject(name, description) {

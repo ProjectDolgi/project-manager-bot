@@ -69,6 +69,21 @@ class ProjectService {
             throw error;
         }
     }
+    async removeUser(telegramId) {
+        try {
+            const user = await this.dbService.getUserByTelegramId(telegramId);
+            if (!user) {
+                return null;
+            }
+            await this.dbService.deleteUser(user.id);
+            logger_1.logger.info(`Пользователь ${user.name} (@${user.username || 'без username'}) удалён из команды`);
+            return user;
+        }
+        catch (error) {
+            logger_1.logger.error('Ошибка при удалении пользователя из команды:', error);
+            throw error;
+        }
+    }
     async saveDailyStatus(userId, yesterday, today, blockers, moodScore = 5) {
         try {
             const status = await this.dbService.saveDailyStatus(userId, yesterday, today, blockers, moodScore);

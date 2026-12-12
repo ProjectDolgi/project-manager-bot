@@ -75,6 +75,25 @@ export class ProjectService {
     }
   }
 
+  async removeUser(telegramId: string): Promise<User | null> {
+    try {
+      const user = await this.dbService.getUserByTelegramId(telegramId);
+      if (!user) {
+        return null;
+      }
+
+      await this.dbService.deleteUser(user.id);
+      logger.info(
+        `Пользователь ${user.name} (@${user.username || 'без username'}) удалён из команды`
+      );
+
+      return user;
+    } catch (error) {
+      logger.error('Ошибка при удалении пользователя из команды:', error);
+      throw error;
+    }
+  }
+
   async saveDailyStatus(
     userId: number, 
     yesterday: string, 

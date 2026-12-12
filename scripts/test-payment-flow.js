@@ -225,6 +225,12 @@ async function main() {
     lastCreateBody && lastCreateBody.save_payment_method !== true,
     'не запрашивает сохранение карты (recurring) — иначе магазин вернёт 403'
   );
+  check(
+    lastCreateBody &&
+      lastCreateBody.confirmation &&
+      lastCreateBody.confirmation.return_url === 'https://t.me/ProjectDolgi_bot',
+    'return_url после оплаты ведёт в бота @ProjectDolgi_bot'
+  );
 
   const pending = await db.getPendingPayments();
   check(pending.length === 1, 'в БД создан ровно один pending-платёж');

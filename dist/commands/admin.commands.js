@@ -5,7 +5,7 @@ const logger_1 = require("../utils/logger");
 const escapeMarkdown_1 = require("../utils/escapeMarkdown");
 const config_1 = require("../config/config");
 function setupAdminCommands(bot, services) {
-    const { projectService, subscriptionService } = services;
+    const { projectService, subscriptionService, dbService } = services;
     /**
      * Проверяет, что команду выполняет администратор.
      * Администратор — это либо Telegram ID из ADMIN_TELEGRAM_IDS,
@@ -409,6 +409,117 @@ ${roleEmoji} *Новая роль:* \`${(0, escapeMarkdown_1.escapeMarkdown)(new
         catch (error) {
             logger_1.logger.error('Ошибка в команде /subinfo:', error);
             await ctx.reply('❌ Не удалось получить информацию о подписке.');
+        }
+    });
+    // Команда /removeuser - удалить участника из команды
+    bot.command('removeuser', async (ctx) => {
+        try {
+            const admin = await getAdminUser(ctx);
+            if (!admin) {
+                await ctx.reply('❌ Только администраторы могут удалять участников.');
+                return;
+            }
+            const args = (ctx.message?.text || '').split(/\s+/).slice(1);
+            if (args.length !== 1) {
+                await ctx.reply('📝 Использование: /removeuser <telegram_id|@username>\n\n' +
+                    'Пример: /removeuser @username\n' +
+                    'Пример: /removeuser 123456789');
+                return;
+            }
+            const target = await resolveTargetUser(args[0]);
+            if (!target) {
+                await ctx.reply(`❌ Пользователь "${args[0]}" не найден в команде.`);
+                return;
+            }
+            if (target.telegram_id === ctx.from?.id?.toString()) {
+                await ctx.reply('⚠️ Нельзя удалить самого себя.');
+                return;
+            }
+            if (target.role === 'admin') {
+                await ctx.reply(`⚠️ Пользователь ${describeUser(target)} — администратор.\n\n` +
+                    'Сначала понизьте роль командой /setrole, затем удалите.');
+                return;
+            }
+            const removed = await projectService.removeUser(target.telegram_id);
+            if (!removed) {
+                await ctx.reply('❌ Не удалось удалить пользователя. Попробуйте позже.');
+                return;
+            }
+            await ctx.reply('✅ Участник удалён из команды\n\n' +
+                `👤 ${describeUser(removed)}\n\n` +
+                '• задачи остались, но без исполнителя\n' +
+                '• подписка и статусы standup удалены\n' +
+                '• история платежей сохранена');
+            try {
+                await bot.telegram.sendMessage(removed.telegram_id, '❌ Вы были удалены из команды администратором.');
+            }
+            catch (error) {
+                logger_1.logger.warn('Не удалось уведомить удалённого пользователя:', error);
+            }
+        }
+        catch (error) {
+            logger_1.logger.error('Ошибка в команде /removeuser:', error);
+            await ctx.reply('❌ Не удалось удалить участника.');
+        }
+    });
+    // Команда /standup_off - отключить автоматический Daily Standup
+    bot.command('standup_off', async (ctx) => {
+        try {
+            const admin = await getAdminUser(ctx);
+            if (!admin) {
+                await ctx.reply('❌ Только администраторы могут отключать Daily Standup.');
+                return;
+            }
+            await dbService.setSetting(config_1.DAILY_STANDUP_SETTING_KEY, 'false');
+            await ctx.reply('🔕 Автоматический Daily Standup отключён.\n\n' +
+                'Больше не будут приходить сообщения в 14:00 и напоминания в 12:00.\n' +
+                'Ручной запуск командой /standup продолжит работать.\n\n' +
+                'Включить обратно: /standup_on');
+        }
+        catch (error) {
+            logger_1.logger.error('Ошибка в команде /standup_off:', error);
+            await ctx.reply('❌ Не удалось отключить Daily Standup.');
+        }
+    });
+    // Команда /standup_on - включить автоматический Daily Standup
+    bot.command('standup_on', async (ctx) => {
+        try {
+            const admin = await getAdminUser(ctx);
+            if (!admin) {
+                await ctx.reply('❌ Только администраторы могут включать Daily Standup.');
+                return;
+            }
+            await dbService.setSetting(config_1.DAILY_STANDUP_SETTING_KEY, 'true');
+            await ctx.reply('🔔 Автоматический Daily Standup включён.\n\n' +
+                'Сообщение будет приходить каждый день в 14:00.\n' +
+                'Напоминание о незаполненных статусах — по будням в 12:00.\n\n' +
+                'Отключить: /standup_off');
+        }
+        catch (error) {
+            logger_1.logger.error('Ошибка в команде /standup_on:', error);
+            await ctx.reply('❌ Не удалось включить Daily Standup.');
+        }
+    });
+    // Команда /standup_status - показать статус автоматического Daily Standup
+    bot.command('standup_status', async (ctx) => {
+        try {
+            const admin = await getAdminUser(ctx);
+            if (!admin) {
+                await ctx.reply('❌ Только администраторы могут смотреть настройки Daily Standup.');
+                return;
+            }
+            const fallback = config_1.config.DAILY_STANDUP_ENABLED ? 'true' : 'false';
+            const value = await dbService.getSetting(config_1.DAILY_STANDUP_SETTING_KEY, fallback);
+            const enabled = value === 'true';
+            await ctx.reply(`${enabled ? '🔔' : '🔕'} Автоматический Daily Standup: ${enabled ? 'включён' : 'отключён'}\n\n` +
+                'Расписание:\n' +
+                '• 14:00 — запуск Daily Standup\n' +
+                '• 12:00 (пн–пт) — напоминание о незаполненных статусах\n\n' +
+                (enabled ? 'Отключить: /standup_off' : 'Включить: /standup_on'));
+        }
+        catch (error) {
+            logger_1.logger.error('Ошибка в команде /standup_status:', error);
+            await ctx.reply('❌ Не удалось получить статус Daily Standup.');
         }
     });
 }

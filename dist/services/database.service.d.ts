@@ -86,6 +86,14 @@ export declare class DatabaseService {
     getUserByTelegramId(telegramId: string): Promise<User | null>;
     getAllUsers(): Promise<User[]>;
     updateUserRole(telegramId: string, newRole: string): Promise<User | null>;
+    /**
+     * Полностью удаляет пользователя из команды.
+     * Задачи остаются, но без исполнителя; подписка и статусы удаляются.
+     * История платежей сохраняется для отчётности.
+     */
+    deleteUser(userId: number): Promise<void>;
+    getSetting(key: string, defaultValue?: string): Promise<string>;
+    setSetting(key: string, value: string): Promise<void>;
     createProject(name: string, description: string): Promise<Project>;
     getActiveProjects(): Promise<Project[]>;
     saveDailyStatus(userId: number, yesterday: string, today: string, blockers: string, moodScore?: number): Promise<DailyStatus>;

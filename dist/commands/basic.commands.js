@@ -98,6 +98,19 @@ function setupBasicCommands(bot, services) {
 /mystatus - мой статус на сегодня
 /teamstatus - статус всей команды
 
+*👑 Админ-команды:*
+/team - список участников
+/setrole <ID|@username> <роль> - изменить роль
+/promote <ID|@username> - сделать администратором
+/roles - роли команды
+/removeuser <ID|@username> - удалить из команды
+/grant <ID|@username> <месяцев> - выдать подписку
+/revoke <ID|@username> - отозвать подписку
+/subinfo <ID|@username> - подписка пользователя
+/standup_status - статус автоматического standup
+/standup_off - отключить автоматический standup
+/standup_on - включить автоматический standup
+
 *🤖 ИИ команды:*
 /ai <вопрос> - задать вопрос ИИ
 /analyze - анализ команды

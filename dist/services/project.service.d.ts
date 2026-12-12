@@ -8,6 +8,7 @@ export declare class ProjectService {
     getUserByTelegramId(telegramId: string): Promise<User | null>;
     getAllUsers(): Promise<User[]>;
     updateUserRole(telegramId: string, newRole: string): Promise<User | null>;
+    removeUser(telegramId: string): Promise<User | null>;
     saveDailyStatus(userId: number, yesterday: string, today: string, blockers: string, moodScore?: number): Promise<DailyStatus>;
     getTodayStatuses(): Promise<DailyStatus[]>;
     getStatusesByDate(date: string): Promise<any[]>;

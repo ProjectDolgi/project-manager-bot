@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.config = exports.ADMIN_TELEGRAM_IDS = exports.BOT_USERNAME = void 0;
+exports.config = exports.ADMIN_TELEGRAM_IDS = exports.DAILY_STANDUP_SETTING_KEY = exports.BOT_USERNAME = void 0;
 exports.resolveYooKassaReturnUrl = resolveYooKassaReturnUrl;
 exports.isAdminTelegramId = isAdminTelegramId;
 const dotenv_1 = __importDefault(require("dotenv"));
@@ -36,6 +36,8 @@ function normalizeBotUsername(value) {
     return raw || DEFAULT_BOT_USERNAME;
 }
 exports.BOT_USERNAME = normalizeBotUsername(process.env.BOT_USERNAME);
+// Ключ настройки в БД: включён ли автоматический Daily Standup
+exports.DAILY_STANDUP_SETTING_KEY = 'daily_standup_enabled';
 /**
  * Приводит YOOKASSA_RETURN_URL к ссылке на нашего бота.
  * Если в переменной случайно указан личный профиль (например,
@@ -114,6 +116,9 @@ exports.config = {
     ADMIN_CHAT_ID: process.env.ADMIN_CHAT_ID || '',
     SUMMARY_CHAT_ID: process.env.SUMMARY_CHAT_ID || '',
     DAILY_STANDUP_TIME: process.env.DAILY_STANDUP_TIME || '09:00',
+    // Автоматический Daily Standup можно выключить командой /standup_off.
+    // Это значение используется как значение по умолчанию до первой команды.
+    DAILY_STANDUP_ENABLED: cleanEnv(process.env.DAILY_STANDUP_ENABLED) !== 'false',
     TIMEZONE: process.env.TIMEZONE || 'Europe/Moscow',
     // External Integrations (опционально)
     JIRA_URL: process.env.JIRA_URL || '',

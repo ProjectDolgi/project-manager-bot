@@ -36,7 +36,30 @@ loadEnvFile(path.join(__dirname, '..', '.env'));
 
 const SHOP_ID = process.env.YOOKASSA_SHOP_ID;
 const SECRET_KEY = process.env.YOOKASSA_SECRET_KEY;
-const RETURN_URL = process.env.YOOKASSA_RETURN_URL || 'https://t.me/';
+
+const BOT_USERNAME = (process.env.BOT_USERNAME || 'ProjectDolgi_bot')
+  .trim()
+  .replace(/^@/, '')
+  .replace(/^https?:\/\/t\.me\//i, '')
+  .replace(/\/+$/, '') || 'ProjectDolgi_bot';
+
+// Повторяем логику бота: после оплаты пользователь должен вернуться в бота,
+// даже если в .env указан личный профиль или пустая ссылка https://t.me/.
+function normalizeReturnUrl(raw) {
+  const botUrl = `https://t.me/${BOT_USERNAME}`;
+  const value = (raw || '').trim();
+  if (!value) return botUrl;
+  if (/^@?[A-Za-z0-9_]+$/.test(value)) return botUrl;
+  try {
+    const url = new URL(value);
+    if (url.hostname === 't.me' || url.hostname === 'telegram.me') return botUrl;
+  } catch {
+    return botUrl;
+  }
+  return value;
+}
+
+const RETURN_URL = normalizeReturnUrl(process.env.YOOKASSA_RETURN_URL);
 const API = process.env.YOOKASSA_API_URL || 'https://api.yookassa.ru/v3';
 
 const results = [];

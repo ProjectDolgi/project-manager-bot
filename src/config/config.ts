@@ -37,6 +37,9 @@ function normalizeBotUsername(value: string | undefined): string {
 
 export const BOT_USERNAME = normalizeBotUsername(process.env.BOT_USERNAME);
 
+// Ключ настройки в БД: включён ли автоматический Daily Standup
+export const DAILY_STANDUP_SETTING_KEY = 'daily_standup_enabled';
+
 /**
  * Приводит YOOKASSA_RETURN_URL к ссылке на нашего бота.
  * Если в переменной случайно указан личный профиль (например,
@@ -134,6 +137,9 @@ export const config = {
   ADMIN_CHAT_ID: process.env.ADMIN_CHAT_ID || '',
   SUMMARY_CHAT_ID: process.env.SUMMARY_CHAT_ID || '',
   DAILY_STANDUP_TIME: process.env.DAILY_STANDUP_TIME || '09:00',
+  // Автоматический Daily Standup можно выключить командой /standup_off.
+  // Это значение используется как значение по умолчанию до первой команды.
+  DAILY_STANDUP_ENABLED: cleanEnv(process.env.DAILY_STANDUP_ENABLED) !== 'false',
   TIMEZONE: process.env.TIMEZONE || 'Europe/Moscow',
 
   // External Integrations (опционально)

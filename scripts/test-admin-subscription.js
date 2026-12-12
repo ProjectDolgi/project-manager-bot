@@ -233,6 +233,98 @@ function daysFromNow(value) {
     'у админа активная подписка после middleware'
   );
 
+  console.log('\n[9] Настройка автоматического Daily Standup (/standup_on, /standup_off, /standup_status)');
+  const standupKey = 'daily_standup_enabled';
+
+  check(typeof handlers.standup_off === 'function', 'команда /standup_off зарегистрирована');
+  check(typeof handlers.standup_on === 'function', 'команда /standup_on зарегистрирована');
+  check(typeof handlers.standup_status === 'function', 'команда /standup_status зарегистрирована');
+
+  const nonAdminStandupCtx = makeCtx('999888777', '/standup_off');
+  await handlers.standup_off(nonAdminStandupCtx);
+  check(
+    nonAdminStandupCtx.replies[0].includes('Только администраторы'),
+    'неадмин не может отключить standup'
+  );
+
+  check((await db.getSetting(standupKey, 'true')) === 'true', 'по умолчанию standup включён');
+
+  const statusOnCtx = makeCtx('6433905414', '/standup_status');
+  await handlers.standup_status(statusOnCtx);
+  check(statusOnCtx.replies[0].includes('включён'), '/standup_status показывает «включён»');
+
+  const offCtx = makeCtx('6433905414', '/standup_off');
+  await handlers.standup_off(offCtx);
+  check(offCtx.replies[0].includes('отключён'), '/standup_off отвечает об отключении');
+  check((await db.getSetting(standupKey, 'true')) === 'false', 'настройка standup сохранена = false');
+
+  const statusOffCtx = makeCtx('6433905414', '/standup_status');
+  await handlers.standup_status(statusOffCtx);
+  check(statusOffCtx.replies[0].includes('отключён'), '/standup_status показывает «отключён»');
+
+  const onCtx = makeCtx('6433905414', '/standup_on');
+  await handlers.standup_on(onCtx);
+  check(onCtx.replies[0].includes('включён'), '/standup_on отвечает о включении');
+  check((await db.getSetting(standupKey, 'false')) === 'true', 'настройка standup сохранена = true');
+
+  console.log('\n[10] Удаление участника из команды (/removeuser)');
+  check(typeof handlers.removeuser === 'function', 'команда /removeuser зарегистрирована');
+
+  const removee = await db.createUser('444555666', 'Remove Me', 'removeme', 'frontend_developer');
+  await subscriptions.ensureTrialSubscription(removee.id);
+  await db.saveDailyStatus(removee.id, 'вчера', 'сегодня', 'нет', 5);
+
+  const nonAdminRemoveCtx = makeCtx('999888777', '/removeuser @removeme');
+  await handlers.removeuser(nonAdminRemoveCtx);
+  check(
+    nonAdminRemoveCtx.replies[0].includes('Только администраторы'),
+    'неадмин не может удалять участников'
+  );
+
+  const selfRemoveCtx = makeCtx('6433905414', '/removeuser 6433905414');
+  await handlers.removeuser(selfRemoveCtx);
+  check(selfRemoveCtx.replies[0].includes('самого себя'), 'нельзя удалить самого себя');
+
+  await db.createUser('777888999', 'Second Admin', 'secondadmin', 'admin');
+  const adminRemoveCtx = makeCtx('6433905414', '/removeuser 777888999');
+  await handlers.removeuser(adminRemoveCtx);
+  check(
+    adminRemoveCtx.replies[0].includes('администратор'),
+    'администратора нельзя удалить напрямую'
+  );
+
+  const unknownRemoveCtx = makeCtx('6433905414', '/removeuser @nobody');
+  await handlers.removeuser(unknownRemoveCtx);
+  check(unknownRemoveCtx.replies[0].includes('не найден'), 'неизвестный пользователь не найден');
+
+  const removeCtx = makeCtx('6433905414', '/removeuser @removeme');
+  await handlers.removeuser(removeCtx);
+  check(removeCtx.replies[0].includes('Участник удалён'), '/removeuser удаляет по @username');
+  check(removeCtx.replies[0].includes('ID 444555666'), '/removeuser показывает ID');
+  check(
+    (await db.getUserByTelegramId('444555666')) === null,
+    'пользователь удалён из базы'
+  );
+  check(
+    (await db.getSubscriptionByUserId(removee.id)) === null,
+    'подписка удалённого пользователя удалена'
+  );
+  const removeeDailyCount = await db.db.get(
+    'SELECT COUNT(*) AS count FROM daily_status WHERE user_id = ?',
+    [removee.id]
+  );
+  check(removeeDailyCount.count === 0, 'статусы standup удалённого пользователя удалены');
+  check(
+    notifications.some(
+      (item) => item.chatId === '444555666' && item.text.includes('удалены из команды')
+    ),
+    'удалённый пользователь уведомлён'
+  );
+
+  const removeByIdCtx = makeCtx('6433905414', '/removeuser 333444555');
+  await handlers.removeuser(removeByIdCtx);
+  check(removeByIdCtx.replies[0].includes('Участник удалён'), '/removeuser удаляет по telegram_id');
+
   await db.close();
 
   console.log(`\nРезультат: ${passed} passed, ${failed} failed`);

@@ -32,7 +32,11 @@ const BOT_COMMANDS = [
   { command: 'roles', description: '👥 Просмотр ролей команды (админ)' },
   { command: 'grant', description: '🎁 Выдать подписку пользователю (админ)' },
   { command: 'revoke', description: '🚫 Отозвать подписку (админ)' },
-  { command: 'subinfo', description: '📋 Подписка пользователя (админ)' }
+  { command: 'subinfo', description: '📋 Подписка пользователя (админ)' },
+  { command: 'removeuser', description: '🗑 Удалить участника из команды (админ)' },
+  { command: 'standup_status', description: '🔔 Статус Daily Standup (админ)' },
+  { command: 'standup_off', description: '🔕 Отключить Daily Standup (админ)' },
+  { command: 'standup_on', description: '🔔 Включить Daily Standup (админ)' }
 ];
 
 export interface BotContext extends Context {

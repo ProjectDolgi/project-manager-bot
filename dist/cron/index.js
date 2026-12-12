@@ -38,9 +38,20 @@ const cron = __importStar(require("node-cron"));
 const config_1 = require("../config/config");
 const logger_1 = require("../utils/logger");
 function setupCronJobs(bot, dbService, subscriptionService, paymentService) {
+    // Автоматический Daily Standup можно включить/выключить командами /standup_on и /standup_off.
+    // Значение хранится в БД, поэтому применяется сразу и переживает перезапуск.
+    async function isDailyStandupEnabled() {
+        const fallback = config_1.config.DAILY_STANDUP_ENABLED ? 'true' : 'false';
+        const value = await dbService.getSetting(config_1.DAILY_STANDUP_SETTING_KEY, fallback);
+        return value === 'true';
+    }
     // Daily Standup напоминание (каждый день в 14:00)
     cron.schedule('0 14 * * *', async () => {
         try {
+            if (!(await isDailyStandupEnabled())) {
+                logger_1.logger.info('Автоматический Daily Standup отключён, пропускаем');
+                return;
+            }
             logger_1.logger.info('Запуск автоматического Daily Standup');
             const users = await dbService.getAllUsers();
             if (users.length === 0) {
@@ -107,6 +118,10 @@ ${userTags}
     // Напоминание о незаполненных статусах (каждый день в 12:00)
     cron.schedule('0 12 * * 1-5', async () => {
         try {
+            if (!(await isDailyStandupEnabled())) {
+                logger_1.logger.info('Автоматический Daily Standup отключён, напоминание пропускаем');
+                return;
+            }
             logger_1.logger.info('Проверка незаполненных статусов');
             const users = await dbService.getAllUsers();
             const today = new Date().toISOString().split('T')[0];

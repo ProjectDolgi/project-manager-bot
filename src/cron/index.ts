@@ -4,7 +4,7 @@ import { BotContext } from '../index';
 import { DatabaseService } from '../services/database.service';
 import { SubscriptionService } from '../services/subscription.service';
 import { PaymentService } from '../services/payment.service';
-import { config } from '../config/config';
+import { config, DAILY_STANDUP_SETTING_KEY } from '../config/config';
 import { logger } from '../utils/logger';
 
 export function setupCronJobs(
@@ -13,10 +13,22 @@ export function setupCronJobs(
   subscriptionService?: SubscriptionService,
   paymentService?: PaymentService
 ) {
-  
+  // Автоматический Daily Standup можно включить/выключить командами /standup_on и /standup_off.
+  // Значение хранится в БД, поэтому применяется сразу и переживает перезапуск.
+  async function isDailyStandupEnabled(): Promise<boolean> {
+    const fallback = config.DAILY_STANDUP_ENABLED ? 'true' : 'false';
+    const value = await dbService.getSetting(DAILY_STANDUP_SETTING_KEY, fallback);
+    return value === 'true';
+  }
+
   // Daily Standup напоминание (каждый день в 14:00)
   cron.schedule('0 14 * * *', async () => {
     try {
+      if (!(await isDailyStandupEnabled())) {
+        logger.info('Автоматический Daily Standup отключён, пропускаем');
+        return;
+      }
+
       logger.info('Запуск автоматического Daily Standup');
       
       const users = await dbService.getAllUsers();
@@ -94,6 +106,11 @@ ${userTags}
   // Напоминание о незаполненных статусах (каждый день в 12:00)
   cron.schedule('0 12 * * 1-5', async () => {
     try {
+      if (!(await isDailyStandupEnabled())) {
+        logger.info('Автоматический Daily Standup отключён, напоминание пропускаем');
+        return;
+      }
+
       logger.info('Проверка незаполненных статусов');
       
       const users = await dbService.getAllUsers();

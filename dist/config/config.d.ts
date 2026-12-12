@@ -1,4 +1,5 @@
 export declare const BOT_USERNAME: string;
+export declare const DAILY_STANDUP_SETTING_KEY = "daily_standup_enabled";
 /**
  * Приводит YOOKASSA_RETURN_URL к ссылке на нашего бота.
  * Если в переменной случайно указан личный профиль (например,
@@ -25,6 +26,7 @@ export declare const config: {
     ADMIN_CHAT_ID: string;
     SUMMARY_CHAT_ID: string;
     DAILY_STANDUP_TIME: string;
+    DAILY_STANDUP_ENABLED: boolean;
     TIMEZONE: string;
     JIRA_URL: string;
     JIRA_TOKEN: string;
